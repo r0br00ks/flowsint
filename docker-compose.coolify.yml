@@ -110,6 +110,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # First boot runs database migrations on an empty database and takes about a minute.
+      # Without a grace period compose marks the api unhealthy and never starts celery or app.
+      start_period: 120s
 
   celery:
     # Same custom image as the api: enrichers run here.
