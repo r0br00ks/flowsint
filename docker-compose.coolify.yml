@@ -97,6 +97,8 @@ services:
       - DEFECTDOJO_URL=${FLOWSINT_DEFECTDOJO_URL:-https://ddojo.techbrooks.ca}
       - DEFECTDOJO_API_TOKEN=${FLOWSINT_DEFECTDOJO_API_TOKEN:-}
       - SHODAN_API_KEY=${FLOWSINT_SHODAN_API_KEY:-}
+      - CVENGINE_URL=${FLOWSINT_CVENGINE_URL:-https://100.93.251.35:2925}
+      - CVENGINE_TOKEN=${FLOWSINT_CVENGINE_TOKEN:-}
       - GITHUB_TOKEN=${FLOWSINT_GITHUB_TOKEN:-}
     depends_on:
       postgres:
@@ -150,6 +152,8 @@ services:
       - DEFECTDOJO_URL=${FLOWSINT_DEFECTDOJO_URL:-https://ddojo.techbrooks.ca}
       - DEFECTDOJO_API_TOKEN=${FLOWSINT_DEFECTDOJO_API_TOKEN:-}
       - SHODAN_API_KEY=${FLOWSINT_SHODAN_API_KEY:-}
+      - CVENGINE_URL=${FLOWSINT_CVENGINE_URL:-https://100.93.251.35:2925}
+      - CVENGINE_TOKEN=${FLOWSINT_CVENGINE_TOKEN:-}
       - GITHUB_TOKEN=${FLOWSINT_GITHUB_TOKEN:-}
       # LLM for the *_llm enrichers (they send text to this provider, so machines never run them). Same values as the api service.
       - OPENAI_API_KEY=${FLOWSINT_LLM_API_KEY:-}

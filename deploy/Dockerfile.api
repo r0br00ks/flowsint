@@ -22,4 +22,5 @@ RUN /app/.venv/bin/python /tmp/patch_think.py && /app/.venv/bin/python /tmp/patc
 COPY overlay/enrichers/ /app/flowsint-enrichers/src/flowsint_enrichers/
 COPY overlay/types/ /app/flowsint-types/src/flowsint_types/
 COPY overlay/api/flo_agent.py /app/flowsint-api/app/flo_agent.py
+COPY overlay/api/flo_graph.py /app/flowsint-api/app/flo_graph.py
 USER flowsint
