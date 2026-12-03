@@ -10,6 +10,29 @@
 #    config with FLOWSINT_ALLOWED_HOST_RE added to the Host allowlist. Without it nginx answers
 #    403 to any Host other than localhost. Coolify sets the variable to the Tailscale address.
 #  - Secrets come from Coolify env (no defaults), so nothing secret is in this repo.
+#
+# VPN egress (CP-2026-12-02-04): the celery worker, where every OSINT enricher runs, leaves
+# through a gluetun NordVPN gateway with a kill switch, so a third-party source never sees the
+# real IP and a dropped tunnel blocks the checks instead of leaking. This is egress only, NOT
+# ARTEX's exit-IP rotation: rotating to beat a rate limit on third-party OSINT is abuse, so
+# there is no rotation and no control server here. Same NordVPN account and OpenVPN service
+# credentials as ARTEX (CP-2026-11-27-02), reused via Coolify env.
+#  - gluetun owns a private netns; celery shares it (network_mode: service:gluetun).
+#  - Postgres, Redis and Neo4j sit on both the app network (fsnet, for api/app by name) and a
+#    private vpnnet with fixed IPs. celery reaches them by those fixed IPs, because inside the
+#    netns DNS is gluetun's DoT and would not resolve compose service names.
+#  - The data net (172.31.243.0/24), the Coolify nets, the tailnet (100.64.0.0/10, the internal
+#    tools on 100.93.251.35) and Ronald's LAN are carved out of the VPN and stay direct, so the
+#    DB path and the tool bridges work whether the tunnel is up or down. Everything else (the
+#    external OSINT sources and the targets) goes through the tunnel; public DNS resolves through
+#    gluetun's DoT, so target lookups go through the VPN too.
+#  - The api and app are untouched and NOT behind the VPN, so the published UI stays up
+#    regardless of tunnel state.
+#  - Known limit: REDWITNESS_URL is a brookshome.party split-DNS name that gluetun's public DoT
+#    will not resolve from inside the netns. That bridge is inert (no CI token) today; when it is
+#    activated, add an extra_hosts entry on celery mapping the name to RedWitness's tailnet IP.
+# Proven on a disposable gluetun mirror before deploy: worker exit = NordVPN, DB reachable at its
+# fixed vpnnet IP from inside the netns, tailnet reachable, all with the tunnel up.
 name: flowsint
 
 services:
@@ -27,6 +50,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      fsnet: {}
+      vpnnet:
+        ipv4_address: 172.31.243.2
 
   redis:
     image: redis:7-alpine
@@ -36,6 +63,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      fsnet: {}
+      vpnnet:
+        ipv4_address: 172.31.243.4
 
   neo4j:
     image: neo4j:5
@@ -61,6 +92,40 @@ services:
       timeout: 20s
       retries: 10
       start_period: 60s
+    networks:
+      fsnet: {}
+      vpnnet:
+        ipv4_address: 172.31.243.5
+
+  gluetun:
+    # VPN gateway for the celery worker's egress (CP-2026-12-02-04). NordVPN provider mode,
+    # kill switch on, no control server (no rotation). Not published; internal to the netns.
+    image: qmcgaw/gluetun:latest
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      TZ: America/Vancouver
+      VPN_SERVICE_PROVIDER: nordvpn
+      VPN_TYPE: openvpn
+      OPENVPN_USER: ${FLOWSINT_VPN_OPENVPN_USER:?set FLOWSINT_VPN_OPENVPN_USER in Coolify env}
+      OPENVPN_PASSWORD: ${FLOWSINT_VPN_OPENVPN_PASSWORD:?set FLOWSINT_VPN_OPENVPN_PASSWORD in Coolify env}
+      OPENVPN_VERBOSITY: "3"
+      # Carve-outs stay DIRECT (not through the VPN):
+      #   172.31.243.0/24 = this app's data net (Postgres, Redis, Neo4j)
+      #   10.0.0.0/8      = Coolify internal nets
+      #   100.64.0.0/10   = the tailnet (SpiderFoot, AbuseBox, HexBrain, CVEngine, ARTEX, Xalgorix on 100.93.251.35)
+      #   192.168.0.0/16  = Ronald's LAN
+      # Everything else (external OSINT sources, targets, the LLM endpoint) goes through the tunnel.
+      FIREWALL_OUTBOUND_SUBNETS: 172.31.243.0/24,10.0.0.0/8,100.64.0.0/10,192.168.0.0/16
+      HEALTH_RESTART_VPN: "on"
+    networks:
+      vpnnet:
+        ipv4_address: 172.31.243.3
+    restart: unless-stopped
 
   api:
     # Upstream image plus our changes (see deploy/Dockerfile.api). celery builds the same image.
@@ -120,9 +185,11 @@ services:
       # First boot runs database migrations on an empty database and takes about a minute.
       # Without a grace period compose marks the api unhealthy and never starts celery or app.
       start_period: 120s
+    networks:
+      fsnet: {}
 
   celery:
-    # Same custom image as the api: enrichers run here.
+    # Same custom image as the api: enrichers run here. All egress goes through gluetun's netns.
     build:
       context: ./deploy
       dockerfile: Dockerfile.api
@@ -130,6 +197,9 @@ services:
         FLOWSINT_VERSION: ${FLOWSINT_VERSION:-1.2.13}
     image: flowsint-api-openai:${FLOWSINT_VERSION:-1.2.13}
     restart: unless-stopped
+    # Share gluetun's network namespace: every enricher's outbound traffic is subject to the VPN
+    # kill switch. Cannot also declare its own networks; it reaches the DBs by fixed vpnnet IP.
+    network_mode: "service:gluetun"
     command:
       [
         "celery",
@@ -141,12 +211,13 @@ services:
         "--concurrency=10",
       ]
     environment:
-      - DATABASE_URL=postgresql://flowsint:${FLOWSINT_POSTGRES_PASSWORD}@postgres:5432/flowsint
-      - NEO4J_URI_BOLT=bolt://neo4j:7687
+      # Postgres, Neo4j and Redis by FIXED vpnnet IP, not service name: gluetun's DoT owns DNS here.
+      - DATABASE_URL=postgresql://flowsint:${FLOWSINT_POSTGRES_PASSWORD}@172.31.243.2:5432/flowsint
+      - NEO4J_URI_BOLT=bolt://172.31.243.5:7687
       - NEO4J_USERNAME=neo4j
       - NEO4J_PASSWORD=${FLOWSINT_NEO4J_PASSWORD}
       - MASTER_VAULT_KEY_V1=${FLOWSINT_MASTER_VAULT_KEY}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://172.31.243.4:6379/0
       - SKIP_MIGRATIONS=true
       - AUTH_SECRET=${FLOWSINT_AUTH_SECRET}
       # Tools on dockerops that the custom enrichers call. Keys come from Bitwarden via Coolify env.
@@ -188,6 +259,8 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
+      gluetun:
+        condition: service_started
 
   app:
     image: ghcr.io/reconurge/flowsint-app:${FLOWSINT_VERSION:-1.2.13}
@@ -208,6 +281,17 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    networks:
+      fsnet: {}
+
+networks:
+  fsnet:
+    driver: bridge
+  vpnnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.243.0/24
 
 volumes:
   pg_data:
