@@ -142,6 +142,9 @@ test:
 	cd flowsint-core && uv run pytest
 	cd flowsint-enrichers && uv run pytest
 	cd flowsint-api && uv run pytest
+	# deploy/overlay is copied into the image, not a workspace package, so run
+	# its tests from the member env that has pytest and the workspace packages.
+	cd flowsint-enrichers && uv run pytest ../deploy/overlay/tests
 
 PY_SRC := flowsint-core/src flowsint-core/tests \
 	flowsint-api/app flowsint-api/tests flowsint-api/alembic \

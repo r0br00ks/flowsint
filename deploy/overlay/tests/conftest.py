@@ -1,4 +1,4 @@
-"""Test harness for the overlay enrichers.
+"""Test harness for the deploy/overlay enrichers.
 
 deploy/Dockerfile.api copies deploy/overlay/enrichers and deploy/overlay/types into the installed flowsint
 packages, so the overlay modules import as `flowsint_enrichers.<module>` and `flowsint_types.<module>`. Here the
@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-OVERLAY = ROOT / "deploy" / "overlay"
+OVERLAY = Path(__file__).resolve().parents[1]
 
 # flowsint_core refuses to import without these. Dummy values: nothing in these tests connects anywhere.
 for _name, _value in {
@@ -119,6 +119,12 @@ def make_enricher(graph: FakeGraph):
 
 
 @pytest.fixture(autouse=True)
+def _reset_loggers() -> None:
+    """Clear the logger stand-in before each test so assertions never see a prior test's entries."""
+    SilentLogger.calls.clear()
+
+
+@pytest.fixture
 def no_network(monkeypatch: pytest.MonkeyPatch) -> List[float]:
     """Fails any test that reaches the network, and records the sleeps the rate limiters ask for."""
     slept: List[float] = []
@@ -136,5 +142,4 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> List[float]:
         slept.append(float(seconds))
 
     monkeypatch.setattr(oh.asyncio, "sleep", _record_sleep)
-    SilentLogger.calls.clear()
     return slept
