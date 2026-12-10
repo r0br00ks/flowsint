@@ -52,11 +52,13 @@ def summarize_sketch(sketch_id: str, max_resolve: int = 600) -> Dict[str, Any]:
     sensitive_live = [d for d in live if SENSITIVE.search(d)]
 
     # Findings are now keyed on a stable finding_id label, with severity/title/component as node properties.
-    # Read the properties; fall back to parsing the old "[Severity] title" label so findings stored before
-    # that change still summarise correctly.
+    # The serializer flattens a FlowsintType into dot-notation keys, so those fields are stored as
+    # `nodeProperties.severity` etc. (backticked in Cypher). Fall back to parsing the old
+    # "[Severity] title" label so findings stored before that change still summarise correctly.
     finding_rows = _q(
-        "MATCH (n:finding {sketch_id:$s}) RETURN n.nodeLabel AS label, n.severity AS severity, "
-        "n.title AS title, n.component AS component",
+        "MATCH (n:finding {sketch_id:$s}) RETURN n.nodeLabel AS label, "
+        "n.`nodeProperties.severity` AS severity, n.`nodeProperties.title` AS title, "
+        "n.`nodeProperties.component` AS component",
         s=sketch_id,
     )
     findings = [r for r in finding_rows if r["label"]]

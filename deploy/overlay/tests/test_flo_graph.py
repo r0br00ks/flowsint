@@ -1,4 +1,4 @@
-"""flo_graph.summarize_sketch reads finding severity/title/component from node properties, with a fallback to the old label."""
+"""flo_graph.summarize_sketch reads finding severity/title/component from the flattened Neo4j property shape, with a fallback to the old label."""
 
 import sys
 from pathlib import Path
@@ -12,6 +12,8 @@ if str(_API) not in sys.path:
     sys.path.insert(0, str(_API))
 
 import flo_graph  # noqa: E402
+from flowsint_core.core.graph.serializer import GraphSerializer  # noqa: E402
+from flowsint_types.finding import Finding  # noqa: E402
 
 
 def _install(
@@ -40,24 +42,64 @@ def _summary(make: Any) -> Dict[str, Any]:
     return flo_graph.summarize_sketch("sketch", max_resolve=100)
 
 
-def test_new_format_reads_properties(monkeypatch: pytest.MonkeyPatch) -> None:
+def _serialized_row(finding: Finding) -> Dict[str, Any]:
+    """Turn a Finding into the row flo_graph's Cypher query returns, using the REAL serializer.
+
+    GraphSerializer.flowsint_type_to_neo4j_dict flattens the model to dot-notation keys
+    (nodeProperties.severity, ...), which is exactly how the node is stored in Neo4j. Mapping those
+    keys to the query's aliases keeps this test honest: if flo_graph ever read n.severity instead of
+    n.`nodeProperties.severity`, the real node would have no such key and this test's shape would
+    diverge from what the query produces.
+    """
+    flat = GraphSerializer.flowsint_type_to_neo4j_dict(finding)
+    return {
+        "label": flat.get("nodeLabel"),
+        "severity": flat.get("nodeProperties.severity"),
+        "title": flat.get("nodeProperties.title"),
+        "component": flat.get("nodeProperties.component"),
+    }
+
+
+def test_new_format_reads_the_real_property_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     domains = ["example.com", "gone.example.com"]
     findings = [
-        {"label": "urlhaus-1", "severity": "High", "title": "Malware URL: http://example.com/a", "component": "example.com"},
-        {"label": "urlhaus-2", "severity": "Medium", "title": "Phishing URL: http://gone.example.com/b", "component": "gone.example.com"},
+        _serialized_row(Finding(finding_id="urlhaus-1", title="Malware URL: http://example.com/a", severity="High", component="example.com")),
+        _serialized_row(Finding(finding_id="urlhaus-2", title="Phishing URL: http://gone.example.com/b", severity="Medium", component="gone.example.com")),
     ]
     _install(monkeypatch, domains, findings, lambda h: h == "example.com")
 
     out = _summary(None)
 
     assert out["findings"]["by_severity"] == {"high": 1, "medium": 1}
-    # The finding on the non-resolving host is filtered out; the surviving finding shows its title, not its id.
+    # The finding on the non-resolving host is filtered out; the survivor shows its title, not its id.
     assert out["findings"]["top"] == ["Malware URL: http://example.com/a"]
 
 
+def test_the_finding_query_reads_the_flattened_nodeProperties_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    queries: List[str] = []
+
+    def _q(cypher: str, **params: Any) -> List[Dict[str, Any]]:
+        queries.append(cypher)
+        if "MATCH (n:finding" in cypher:
+            return []
+        if "RETURN n.nodeType AS t" in cypher:
+            return []
+        return []
+
+    monkeypatch.setattr(flo_graph, "_q", _q)
+    monkeypatch.setattr(flo_graph, "_resolves", lambda host: False)
+
+    flo_graph.summarize_sketch("sketch")
+
+    finding_q = next(q for q in queries if "MATCH (n:finding" in q)
+    for key in ("severity", "title", "component"):
+        assert f"`nodeProperties.{key}`" in finding_q
+    assert "n.severity" not in finding_q  # the bare name is a null property on the node
+
+
 def test_old_label_is_the_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Findings stored before the stable-label change: id-only label is absent, severity/component live in the
-    # old "[Severity] title" label. The properties are None, so flo_graph must parse the label.
+    # Findings stored before the stable-label change: severity/component live only in the old label and the
+    # properties are absent, so flo_graph must parse the "[Severity] title" label.
     domains = ["example.com", "gone.example.com"]
     findings = [
         {"label": "[High] example.com: TLS cert expired", "severity": None, "title": None, "component": None},

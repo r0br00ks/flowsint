@@ -9,13 +9,13 @@
     every subsequent run merges on the stable id).
 
     A one-time manual cleanup, run by an operator against the Neo4j database, relabels the old nodes
-    to their stable id (already stored as the ``finding_id`` property) so they merge again:
+    to their stable id (already stored as the ``nodeProperties.finding_id`` property) so they merge again:
 
     .. code-block:: cypher
 
         MATCH (n:finding)
-        WHERE n.finding_id IS NOT NULL AND n.nodeLabel <> n.finding_id
-        SET n.nodeLabel = n.finding_id
+        WHERE n.`nodeProperties.finding_id` IS NOT NULL AND n.nodeLabel <> n.`nodeProperties.finding_id`
+        SET n.nodeLabel = n.`nodeProperties.finding_id`
 
     This module does **not** run that cleanup itself.
 """
