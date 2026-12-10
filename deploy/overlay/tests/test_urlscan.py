@@ -99,6 +99,7 @@ def test_the_search_asks_for_the_domain(make_enricher: Any, monkeypatch: pytest.
 
     assert calls[0]["url"] == "https://urlscan.io/api/v1/search/"
     assert calls[0]["params"] == {"q": "domain:example.com", "size": "20"}
+    assert calls[0]["follow_redirects"] is False  # the api-key must not be forwarded on a redirect
 
 
 def test_the_page_size_is_capped(make_enricher: Any, monkeypatch: pytest.MonkeyPatch) -> None:

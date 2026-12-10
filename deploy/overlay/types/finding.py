@@ -1,3 +1,25 @@
+"""A vulnerability finding, keyed on a stable ``finding_id``.
+
+.. note:: label migration (read before deploying over existing data)
+
+    Findings created before this module switched ``nodeLabel`` to the ``finding_id`` are stored under
+    the old ``"[Severity] title"`` label. The graph MERGEs on ``nodeLabel``, so those old-label nodes
+    will **not** merge with new id-label nodes for the same finding: the first re-run after deploy
+    creates one duplicate per existing finding and leaves the old node in place (one-time only, since
+    every subsequent run merges on the stable id).
+
+    A one-time manual cleanup, run by an operator against the Neo4j database, relabels the old nodes
+    to their stable id (already stored as the ``finding_id`` property) so they merge again:
+
+    .. code-block:: cypher
+
+        MATCH (n:finding)
+        WHERE n.finding_id IS NOT NULL AND n.nodeLabel <> n.finding_id
+        SET n.nodeLabel = n.finding_id
+
+    This module does **not** run that cleanup itself.
+"""
+
 from typing import Optional, Self
 
 from pydantic import Field, model_validator

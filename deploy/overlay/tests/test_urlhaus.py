@@ -122,6 +122,7 @@ def test_a_domain_query_posts_the_host_field(make_enricher: Any, monkeypatch: py
     assert calls[0]["url"] == "https://urlhaus-api.abuse.ch/v1/host/"
     assert calls[0]["data"] == {"host": "vektorex.com"}
     assert calls[0]["headers"] == {"Auth-Key": "dummy-key"}
+    assert calls[0]["follow_redirects"] is False  # the Auth-Key must not be forwarded on a redirect
 
 
 def test_a_url_query_posts_the_url_field(make_enricher: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,6 +12,8 @@ defined in RedWitness by a human anyway. This enricher only triggers runs for en
 
 from typing import Any, Dict, List
 
+import hashlib
+
 import httpx
 
 from flowsint_enrichers import osint_http as oh
@@ -23,6 +25,16 @@ from flowsint_types.website import Website
 
 def _rw_url() -> str:
     return oh.env("REDWITNESS_URL", "https://redwitness.brookshome.party").rstrip("/")
+
+
+def _blocked_id(url: str) -> str:
+    """Stable id for a blocked URL: the graph MERGEs on the finding_id, so it must be deterministic.
+
+    Python's builtin hash() is salted per process (PYTHONHASHSEED), so two worker processes would build
+    a different id for the same URL and create duplicate nodes. A sha256 digest of the normalised URL is
+    the same in every process.
+    """
+    return f"redwitness-blocked-{hashlib.sha256(url.strip().encode('utf-8')).hexdigest()[:12]}"
 
 
 @flowsint_enricher
@@ -75,7 +87,7 @@ class WebsiteToTestRedwitness(ActiveEnricher):
             return []
         url = data["url"]
         if data.get("blocked"):
-            return [Finding(finding_id=f"redwitness-blocked-{abs(hash(url)) % 10**8}",
+            return [Finding(finding_id=_blocked_id(url),
                             title=f"RedWitness refused {url}: not in the signed scope. Add it in RedWitness, then retry.",
                             status="Blocked", source="RedWitness", component=url, url=f"{_rw_url()}/new")]
         job_id = data.get("job_id")
