@@ -1,3 +1,25 @@
+"""A vulnerability finding, keyed on a stable ``finding_id``.
+
+.. note:: label migration (read before deploying over existing data)
+
+    Findings created before this module switched ``nodeLabel`` to the ``finding_id`` are stored under
+    the old ``"[Severity] title"`` label. The graph MERGEs on ``nodeLabel``, so those old-label nodes
+    will **not** merge with new id-label nodes for the same finding: the first re-run after deploy
+    creates one duplicate per existing finding and leaves the old node in place (one-time only, since
+    every subsequent run merges on the stable id).
+
+    A one-time manual cleanup, run by an operator against the Neo4j database, relabels the old nodes
+    to their stable id (already stored as the ``nodeProperties.finding_id`` property) so they merge again:
+
+    .. code-block:: cypher
+
+        MATCH (n:finding)
+        WHERE n.`nodeProperties.finding_id` IS NOT NULL AND n.nodeLabel <> n.`nodeProperties.finding_id`
+        SET n.nodeLabel = n.`nodeProperties.finding_id`
+
+    This module does **not** run that cleanup itself.
+"""
+
 from typing import Optional, Self
 
 from pydantic import Field, model_validator
@@ -28,6 +50,9 @@ class Finding(FlowsintType):
 
     @model_validator(mode="after")
     def compute_label(self) -> Self:
-        sev = f"[{self.severity}] " if self.severity else ""
-        self.nodeLabel = f"{sev}{self.title or self.finding_id}"
+        # The label must be the stable finding_id: the graph MERGEs on nodeLabel, and a finding's
+        # severity, status and title all change over its life (re-triaging, a URLhaus URL going
+        # offline, a takedown). Embedding them would create a new node for the same finding on every
+        # re-run. Severity/title/status stay on the node as properties.
+        self.nodeLabel = self.finding_id
         return self
