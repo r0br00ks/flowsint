@@ -40,6 +40,8 @@ class LegalEntity(FlowsintType):
 
     @model_validator(mode="after")
     def compute_label(self) -> Self:
-        # The LEI keeps the label unique: two entities can share a legal name in different countries.
-        self.nodeLabel = f"{self.legal_name} ({self.lei})" if self.legal_name else self.lei
+        # The label must be the LEI alone: the graph MERGEs on nodeLabel, and legal_name changes over
+        # the life of a record (renames, rebrands), so embedding it would create a second node for the
+        # same entity. The name stays on the node as a property.
+        self.nodeLabel = self.lei
         return self

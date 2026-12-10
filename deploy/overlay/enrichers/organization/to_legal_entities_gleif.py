@@ -82,6 +82,9 @@ def legal_entity_of(record: Dict[str, Any]) -> Optional[LegalEntity]:
         legal_form=_legal_form(entity),
         entity_status=entity.get("status"),
         registration_status=registration.get("status"),
+        # GLEIF v1 spells these two `registeredAs` (the number, e.g. "HRB 32283") and `registeredAt`
+        # (an object whose `id` is the registration authority, e.g. "RA000242"). Confirmed against the
+        # official API examples (https://api.gleif.org/docs); they are NOT registrationNumber/registrationAuthority.
         registered_as=entity.get("registeredAs"),
         registration_authority=_dict(entity.get("registeredAt")).get("id"),
         country=legal_address.get("country"),

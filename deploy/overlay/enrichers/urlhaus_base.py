@@ -113,7 +113,7 @@ class UrlhausEnricher(FetchEnricher):
             raise oh.SourceError("URLhaus refuses calls without an Auth-Key: get a free one at https://auth.abuse.ch and store it in the vault as URLHAUS_AUTH_KEY")
         target = self.target_of(item)
         await LIMIT.wait()
-        data = await oh.post_json(self.ENDPOINT, data={self.FIELD: target}, headers={"Auth-Key": str(key)}, timeout=30.0)
+        data = await oh.post_json(self.ENDPOINT, data={self.FIELD: target}, headers={"Auth-Key": str(key)}, timeout=30.0, follow_redirects=False)
         if not isinstance(data, dict):
             raise oh.SourceError(f"URLhaus answered {type(data).__name__} instead of an object for {target}")
         status = status_of(data)

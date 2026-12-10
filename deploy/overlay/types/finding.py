@@ -28,6 +28,9 @@ class Finding(FlowsintType):
 
     @model_validator(mode="after")
     def compute_label(self) -> Self:
-        sev = f"[{self.severity}] " if self.severity else ""
-        self.nodeLabel = f"{sev}{self.title or self.finding_id}"
+        # The label must be the stable finding_id: the graph MERGEs on nodeLabel, and a finding's
+        # severity, status and title all change over its life (re-triaging, a URLhaus URL going
+        # offline, a takedown). Embedding them would create a new node for the same finding on every
+        # re-run. Severity/title/status stay on the node as properties.
+        self.nodeLabel = self.finding_id
         return self

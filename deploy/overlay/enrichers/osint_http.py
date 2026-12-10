@@ -56,14 +56,21 @@ async def _request(
     timeout: float = 30.0,
     retries: int = 2,
     ok: Iterable[int] = (200,),
+    follow_redirects: bool = True,
 ) -> httpx.Response:
-    """One request with retries on timeouts, 429 and 5xx. Returns the response if its status is in `ok`."""
+    """One request with retries on timeouts, 429 and 5xx. Returns the response if its status is in `ok`.
+
+    `follow_redirects` defaults to True to keep the RDAP and CDX enrichers working (they rely on
+    301/302 to their authoritative server). Sources that put a secret in a custom header must pass
+    False: httpx only strips `Authorization` on a cross-origin redirect, so an `Auth-Key` or
+    `api-key` would otherwise be forwarded to wherever a redirect points.
+    """
     hdrs = {"User-Agent": USER_AGENT}
     hdrs.update(headers or {})
     last = "no response"
     for attempt in range(retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects) as c:
                 r = await c.request(method, url, params=params, data=data, headers=hdrs)
             if r.status_code in tuple(ok):
                 return r
@@ -84,9 +91,10 @@ async def get(
     timeout: float = 30.0,
     retries: int = 2,
     ok: Iterable[int] = (200,),
+    follow_redirects: bool = True,
 ) -> httpx.Response:
     """GET with retries on timeouts, 429 and 5xx. Returns the response if its status is in `ok`."""
-    return await _request("GET", url, params=params, headers=headers, timeout=timeout, retries=retries, ok=ok)
+    return await _request("GET", url, params=params, headers=headers, timeout=timeout, retries=retries, ok=ok, follow_redirects=follow_redirects)
 
 
 async def post(
@@ -97,9 +105,10 @@ async def post(
     timeout: float = 30.0,
     retries: int = 2,
     ok: Iterable[int] = (200,),
+    follow_redirects: bool = True,
 ) -> httpx.Response:
     """POST a form-encoded body with the same retry policy as get(). Used by the sources that refuse GET."""
-    return await _request("POST", url, params=params, data=data, headers=headers, timeout=timeout, retries=retries, ok=ok)
+    return await _request("POST", url, params=params, data=data, headers=headers, timeout=timeout, retries=retries, ok=ok, follow_redirects=follow_redirects)
 
 
 def _json(r: httpx.Response, url: str) -> Any:

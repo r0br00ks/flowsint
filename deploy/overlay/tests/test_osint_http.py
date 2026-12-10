@@ -118,3 +118,19 @@ def test_a_limiter_without_an_interval_never_sleeps(no_network: List[float]) -> 
     asyncio.run(_two_calls())
 
     assert no_network == []
+
+
+def test_redirects_are_followed_by_default_but_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: List[Dict[str, Any]] = []
+
+    def _client(**kwargs: Any) -> _Client:
+        captured.append(kwargs)
+        return _Client([_Response(200, {"ok": True})], [])
+
+    monkeypatch.setattr(oh.httpx, "AsyncClient", _client)
+
+    asyncio.run(REAL_GET("https://example.test/api"))
+    asyncio.run(REAL_GET("https://example.test/api", follow_redirects=False))
+
+    assert captured[0]["follow_redirects"] is True
+    assert captured[1]["follow_redirects"] is False

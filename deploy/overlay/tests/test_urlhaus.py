@@ -11,6 +11,7 @@ from flowsint_enrichers.domain.to_findings_urlhaus import DomainToFindingsUrlhau
 from flowsint_enrichers.ip.to_findings_urlhaus import IpToFindingsUrlhaus
 from flowsint_enrichers.website.to_findings_urlhaus import WebsiteToFindingsUrlhaus
 from flowsint_types.domain import Domain
+from flowsint_types.finding import Finding
 from flowsint_types.ip import Ip
 from flowsint_types.website import Website
 
@@ -246,3 +247,33 @@ def test_an_ip_is_queried_as_a_host(make_enricher: Any, monkeypatch: pytest.Monk
     asyncio.run(enricher.scan([Ip(address="45.61.49.78")]))
 
     assert calls[0]["data"] == {"host": "45.61.49.78"}
+
+
+# --- label stability --------------------------------------------------------------------
+def test_the_finding_label_is_the_stable_id() -> None:
+    # The graph MERGEs on nodeLabel, so the label must survive a URL going offline / being re-triaged.
+    online = Finding(finding_id="urlhaus-121319", title="Malware URL (online): http://x/y.exe", severity="High", status="Active")
+    offline = Finding(finding_id="urlhaus-121319", title="Malware URL (offline): http://x/y.exe", severity="Medium", status="Offline")
+
+    assert online.nodeLabel == offline.nodeLabel == "urlhaus-121319"
+
+
+def test_rerunning_after_a_takedown_keeps_the_same_label(make_enricher: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Same host, same URLhaus record, but the URL has since gone offline: the finding_id is unchanged,
+    # so a re-run must map back to the same node instead of creating a second one.
+    _stub_post(monkeypatch, HOST_ANSWER)
+    enricher = make_enricher(DomainToFindingsUrlhaus, KEY)
+    online = _run(enricher, [Domain(domain="vektorex.com")])
+
+    taken_down = {
+        **HOST_ANSWER,
+        "urls": [
+            {**u, "url_status": "offline"} for u in HOST_ANSWER["urls"]
+        ],
+    }
+    _stub_post(monkeypatch, taken_down)
+    offline = _run(make_enricher(DomainToFindingsUrlhaus, KEY), [Domain(domain="vektorex.com")])
+
+    by_id = {f.finding_id: f.nodeLabel for f in online}
+    for f in offline:
+        assert by_id[f.finding_id] == f.nodeLabel

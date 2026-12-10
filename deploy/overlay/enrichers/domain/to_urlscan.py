@@ -112,6 +112,7 @@ class _UrlscanEnricher(FetchEnricher):
             params={"q": f"domain:{item.domain.lower()}", "size": str(size)},
             headers={"api-key": str(key)} if key else None,
             timeout=30.0,
+            follow_redirects=False,
         )
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise oh.SourceError("urlscan.io answered something that is not a search result")

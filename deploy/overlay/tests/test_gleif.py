@@ -8,8 +8,14 @@ import pytest
 from conftest import SilentLogger
 from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers.organization.to_legal_entities_gleif import OrganizationToLegalEntitiesGleif
+from flowsint_types.legal_entity import LegalEntity
 from flowsint_types.organization import Organization
 
+# Mirrors the official GLEIF API v1 `lei-records` response shape (https://api.gleif.org/docs). The
+# field names are the real ones: `entity.registeredAt` (object whose `id` is the registration
+# authority) and `entity.registeredAs` (the registration number). The test asserts the mapped
+# values, so if the enricher ever reads a different field name it will silently drop the data and
+# this test will catch it.
 GLEIF_ANSWER: Dict[str, Any] = {
     "data": [
         {
@@ -19,14 +25,20 @@ GLEIF_ANSWER: Dict[str, Any] = {
                 "lei": "529900W18LQJJN6SJ336",
                 "entity": {
                     "legalName": {"name": "SAP SE", "language": "en"},
-                    "otherNames": [{"name": "SAP AG"}],
-                    "jurisdiction": "DE",
-                    "legalForm": {"id": "KGG8", "other": "SE"},
-                    "status": "ACTIVE",
+                    "otherNames": [{"name": "SAP AG", "type": "PREVIOUS_LEGAL_NAME"}],
+                    "transliteratedOtherNames": [],
+                    "legalAddress": {"language": "en", "addressLines": ["Dietmar-Hopp-Allee 16"], "city": "Walldorf", "region": "DE-BW", "postalCode": "69190", "country": "DE"},
+                    "headquartersAddress": {"language": "en", "addressLines": ["Dietmar-Hopp-Allee 16"], "city": "Walldorf", "region": "DE-BW", "postalCode": "69190", "country": "DE"},
+                    "registeredAt": {"id": "RA000428", "other": None},
                     "registeredAs": "HRB 719915",
-                    "registeredAt": {"id": "RA000428"},
-                    "legalAddress": {"addressLines": ["Dietmar-Hopp-Allee 16"], "city": "Walldorf", "region": "DE-BW", "postalCode": "69190", "country": "DE"},
-                    "headquartersAddress": {"addressLines": ["Dietmar-Hopp-Allee 16"], "city": "Walldorf", "region": "DE-BW", "postalCode": "69190", "country": "DE"},
+                    "jurisdiction": "DE",
+                    "category": None,
+                    "legalForm": {"id": "KGG8", "other": "SE"},
+                    "associatedEntity": {"lei": None, "name": None},
+                    "status": "ACTIVE",
+                    "expiration": {"date": None, "reason": None},
+                    "successorEntity": {"lei": None, "name": None},
+                    "otherAddresses": [],
                 },
                 "registration": {
                     "initialRegistrationDate": "2012-06-06T00:00:00Z",
@@ -34,6 +46,9 @@ GLEIF_ANSWER: Dict[str, Any] = {
                     "nextRenewalDate": "2025-01-01T00:00:00Z",
                     "status": "ISSUED",
                     "managingLou": "529900T8BM49AURSDO55",
+                    "corroborationLevel": "FULLY_CORROBORATED",
+                    "validatedAt": {"id": "RA000428", "other": None},
+                    "validatedAs": "HRB 719915",
                 },
             },
             "links": {"self": "https://api.gleif.org/api/v1/lei-records/529900W18LQJJN6SJ336"},
@@ -157,3 +172,13 @@ def test_more_matches_than_added_is_reported(make_enricher: Any, monkeypatch: py
     _run(make_enricher(OrganizationToLegalEntitiesGleif, {}), [Organization(name="SAP SE")])
 
     assert any("42" in str(message) and "raise max_results" in str(message) for _level, _sketch, message in SilentLogger.calls)
+
+
+# --- label stability --------------------------------------------------------------------
+def test_the_label_is_the_lei_not_the_name() -> None:
+    # The graph MERGEs on nodeLabel, so the label must be stable when a legal entity is renamed.
+    before = LegalEntity(lei="529900W18LQJJN6SJ336", legal_name="SAP SE")
+    after = LegalEntity(lei="529900W18LQJJN6SJ336", legal_name="SAP European Company")
+
+    assert before.nodeLabel == after.nodeLabel == "529900W18LQJJN6SJ336"
+    assert after.legal_name == "SAP European Company"  # the name is still kept as a property
