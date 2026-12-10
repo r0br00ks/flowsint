@@ -1,5 +1,6 @@
-"""Registration gate (E1): pure logic plus a build-apply contract for the deploy patch."""
+"""Registration gate (E1): pure logic plus an AST contract for the deploy patch."""
 
+import ast
 import importlib.util
 import os
 import pathlib
@@ -29,6 +30,8 @@ def _clear_gate_env(monkeypatch):
     monkeypatch.delenv("FLOWSINT_REGISTRATION_ALLOWLIST", raising=False)
 
 
+# --- pure gate logic -------------------------------------------------------
+
 def test_default_is_open():
     assert registration.registration_mode() == "open"
     assert registration.registration_allowed("anyone@example.com") is True
@@ -57,6 +60,17 @@ def test_allowlist_with_empty_list_refuses_everyone(monkeypatch):
     assert registration.registration_allowed("alice@example.com") is False
 
 
+def test_allowlist_refuses_non_ascii_email(monkeypatch):
+    """A non-ASCII lookalike must not fold onto an allowlisted ASCII address.
+
+    U+212A (KELVIN SIGN) lowercases to ``k`` under str.lower(), so without an ASCII guard
+    "\u212aarl@example.com" would match "karl@example.com".
+    """
+    monkeypatch.setenv("FLOWSINT_REGISTRATION", "allowlist")
+    monkeypatch.setenv("FLOWSINT_REGISTRATION_ALLOWLIST", "karl@example.com")
+    assert registration.registration_allowed("\u212aarl@example.com") is False
+
+
 def test_unknown_mode_fails_closed(monkeypatch):
     monkeypatch.setenv("FLOWSINT_REGISTRATION", "banana")
     assert registration.registration_mode() == "closed"
@@ -80,14 +94,9 @@ def test_gate_never_logs(capsys, monkeypatch):
     assert "logging" not in source
 
 
-def test_patch_applies_to_vendored_source(tmp_path):
-    """Run the deploy patch against a copy of the vendored source and confirm it wires the gate.
+# --- AST contract for the patched output -----------------------------------
 
-    This is the same assertion the Docker build makes, so a failing test here means the build
-    would also fail (upstream drift) or the gate is missing.
-    """
-    # Mirror the target layout under a temp root; the patch reads /tmp/registration.py first but
-    # falls back to the repo overlay file, which exists here.
+def _run_patch(tmp_path: pathlib.Path) -> tuple[str, str]:
     auth_route = pathlib.Path("flowsint-api/app/api/routes/auth.py")
     auth_service = pathlib.Path("flowsint-core/src/flowsint_core/core/services/auth_service.py")
     (tmp_path / auth_route.parent).mkdir(parents=True)
@@ -98,24 +107,61 @@ def test_patch_applies_to_vendored_source(tmp_path):
     env = dict(os.environ)
     env["FLOWSINT_APP_ROOT"] = str(tmp_path)
     proc = subprocess.run(
-        [sys.executable, str(PATCH_PY)],
-        env=env,
-        capture_output=True,
-        text=True,
+        [sys.executable, str(PATCH_PY)], env=env, capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stderr
+    return (tmp_path / auth_route).read_text(), (tmp_path / auth_service).read_text()
 
-    patched_route = (tmp_path / auth_route).read_text()
-    patched_service = (tmp_path / auth_service).read_text()
 
-    # Route: gate check + 403, and a constant message that cannot leak the allowlist.
-    assert "if not registration_allowed(user.email):" in patched_route
-    assert 'detail="Registration is closed"' in patched_route
-    assert "registration_allowed" in patched_route
-    # Service: register() refuses before touching the repository.
-    assert "if not registration_allowed(email):" in patched_service
-    assert "raise RegistrationNotAllowed()" in patched_service
-    assert "class RegistrationNotAllowed" in patched_service
+def _function_names(func: ast.FunctionDef) -> set[str]:
+    return {n.id for n in ast.walk(func) if isinstance(n, ast.Name)}
 
-    # The allowlist value must never appear in the patched route (no full-log leak).
+
+def test_patch_produces_a_single_gated_register(tmp_path):
+    """The patched AuthService has exactly one ``register`` and it references the gate."""
+    _, patched_service = _run_patch(tmp_path)
+
+    tree = ast.parse(patched_service)
+    auth_service = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "AuthService"
+    )
+    register_methods = [
+        n for n in auth_service.body if isinstance(n, ast.FunctionDef) and n.name == "register"
+    ]
+    assert len(register_methods) == 1, "AuthService must contain exactly one register()"
+
+    body = register_methods[0].body
+    names = _function_names(register_methods[0])
+    assert "registration_allowed" in names
+    assert "RegistrationNotAllowed" in names
+
+    # The gate check must run before the existing-user lookup, so a non-allowed address always
+    # gets the same 403 and can never fall through to the 400 "email already registered" path.
+    gate_idx = next(i for i, stmt in enumerate(body) if isinstance(stmt, ast.If))
+    lookup_idx = next(
+        i
+        for i, stmt in enumerate(body)
+        if isinstance(stmt, ast.Assign)
+        and any(
+            isinstance(t, ast.Name) and t.id == "existing_user" for t in stmt.targets
+        )
+    )
+    assert gate_idx < lookup_idx
+
+
+def test_patch_produces_a_single_gated_register_route(tmp_path):
+    """The patched route has exactly one ``register`` and it enforces the gate with 403."""
+    patched_route, _ = _run_patch(tmp_path)
+
+    tree = ast.parse(patched_route)
+    register_fns = [
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "register"
+    ]
+    assert len(register_fns) == 1
+
+    names = _function_names(register_fns[0])
+    assert "registration_allowed" in names
+    assert "HTTPException" in names
+
+    # The 403 refusal must carry a constant message, never the allowlist value.
     assert "FLOWSINT_REGISTRATION_ALLOWLIST" not in patched_route

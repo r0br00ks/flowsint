@@ -6,14 +6,26 @@ both at the HTTP route and inside the service itself (defence in depth for any f
 - /app/flowsint-api/app/api/routes/auth.py: the register route returns 403 before touching the
   database, and maps the service's RegistrationNotAllowed to 403 as well.
 - /app/flowsint-core/src/flowsint_core/core/services/auth_service.py: AuthService.register itself
-  raises RegistrationNotAllowed when the gate refuses the address.
+  raises RegistrationNotAllowed when the gate refuses the address. The gate runs before the
+  existing-user check so a non-allowed address always gets the same 403, never a 400.
 
 The gate logic is appended verbatim from overlay/api/registration.py (single source of truth), so
-the route and the service can never drift. Fails the build loudly if either upstream anchor line
-changes.
+the route and the service can never drift.
+
+Anchor checks fail loudly with SystemExit (a bare assert is stripped under ``python -O``) whenever
+the upstream source has drifted. NOTE: the repo vendors 1.2.11 while Dockerfile.api pins the
+ghcr.io/reconurge/flowsint-api:1.2.13 image; if auth.py or auth_service.py changed between those
+tags the build fails here — that is the intended tripwire, so re-check the anchors on any version
+bump.
 """
 import os
 import pathlib
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"patch_registration.py: {message}")
+
 
 ROOT = pathlib.Path(os.environ.get("FLOWSINT_APP_ROOT", "/app"))
 
@@ -27,7 +39,7 @@ _reg_src = _reg.read_text()
 # 1) Patch the route: import the gate, refuse early, and map the service exception to 403.
 route = ROOT / "flowsint-api" / "app" / "api" / "routes" / "auth.py"
 s = route.read_text()
-assert "registration_allowed" not in s, "auth.py already patched"
+_require("registration_allowed" not in s, "auth.py already patched")
 import_anchor = (
     "from flowsint_core.core.services import (\n"
     "    AuthenticationError,\n"
@@ -36,7 +48,7 @@ import_anchor = (
     "    create_auth_service,\n"
     ")\n"
 )
-assert s.count(import_anchor) == 1, "upstream auth.py imports changed; review this patch"
+_require(s.count(import_anchor) == 1, "upstream auth.py imports changed; review this patch")
 s = s.replace(
     import_anchor,
     import_anchor
@@ -50,7 +62,7 @@ register_anchor = (
     "    try:\n"
     "        return service.register(user.email, user.password)\n"
 )
-assert s.count(register_anchor) == 1, "upstream auth.py register route changed; review this patch"
+_require(s.count(register_anchor) == 1, "upstream auth.py register route changed; review this patch")
 s = s.replace(
     register_anchor,
     "    if not registration_allowed(user.email):\n"
@@ -61,7 +73,7 @@ conflict_anchor = (
     "    except ConflictError:\n"
     '        raise HTTPException(status_code=400, detail="Email already registered")\n'
 )
-assert s.count(conflict_anchor) == 1, "upstream auth.py conflict handler changed; review this patch"
+_require(s.count(conflict_anchor) == 1, "upstream auth.py conflict handler changed; review this patch")
 s = s.replace(
     conflict_anchor,
     conflict_anchor
@@ -70,21 +82,23 @@ s = s.replace(
 )
 route.write_text(s)
 
-# 2) Patch the service so register() itself refuses when the gate is closed.
+# 2) Patch the service so register() itself refuses before the existing-user check.
 svc = ROOT / "flowsint-core" / "src" / "flowsint_core" / "core" / "services" / "auth_service.py"
 t = svc.read_text()
-assert "registration_allowed" not in t, "auth_service.py already patched"
+_require("registration_allowed" not in t, "auth_service.py already patched")
 svc_anchor = (
     "    def register(self, email: str, password: str) -> Dict[str, Any]:\n"
     "        existing_user = self._profile_repo.get_by_email(email)\n"
 )
-assert t.count(svc_anchor) == 1, "upstream auth_service.py register changed; review this patch"
+_require(t.count(svc_anchor) == 1, "upstream auth_service.py register changed; review this patch")
+# Emit the ``def register`` line exactly once: the anchor spans the signature and the first body
+# line, and the replacement re-states the signature plus the gate, never duplicating the def.
 t = t.replace(
     svc_anchor,
     "    def register(self, email: str, password: str) -> Dict[str, Any]:\n"
     "        if not registration_allowed(email):\n"
     "            raise RegistrationNotAllowed()\n"
-    + svc_anchor,
+    "        existing_user = self._profile_repo.get_by_email(email)\n",
 )
 t += "\n\n# ---- appended by deploy/patch_registration.py ----\n" + _reg_src + "\n"
 svc.write_text(t)
