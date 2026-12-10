@@ -7,10 +7,23 @@ returns bad JSON and needs a paid key; the overlay's domain_to_subdomains_passiv
 
 The patch removes only the @flowsint_enricher registration decorator inside the image, so the
 enrichers disappear from the UI and API while the upstream files stay intact and importable.
-Fails the build loudly if upstream changes the anchor lines.
+
+Anchor checks fail loudly with SystemExit (a bare assert is stripped under ``python -O``)
+whenever the upstream source has drifted. NOTE: the repo vendors 1.2.11 while Dockerfile.api
+pins the ghcr.io/reconurge/flowsint-api:1.2.13 image; the anchors are verified against the
+vendored sources only, and the build re-verifies them against the image — if a file changed
+between those tags the build fails here, which is the intended tripwire. Re-check the anchors
+on any version bump.
 """
+
 import pathlib
 import sys
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"patch_retire_enrichers.py: {message}")
+
 
 RETIRE = {
     "flowsint-enrichers/src/flowsint_enrichers/domain/to_whois.py": (
@@ -30,10 +43,16 @@ def patch(root: pathlib.Path) -> None:
     for rel, (name, replacement, reason) in RETIRE.items():
         p = root / rel
         s = p.read_text()
-        assert "Retired by deploy/patch_retire_enrichers.py" not in s, f"already patched: {rel}"
+        _require(
+            "Retired by deploy/patch_retire_enrichers.py" not in s,
+            f"already patched: {rel}",
+        )
         anchor = "@flowsint_enricher\n"
-        assert s.count(anchor) == 1, f"upstream {rel} changed; review this patch"
-        assert f'return "{name}"' in s, f"upstream {rel} no longer defines {name}; review this patch"
+        _require(s.count(anchor) == 1, f"upstream {rel} changed; review this patch")
+        _require(
+            f'return "{name}"' in s,
+            f"upstream {rel} no longer defines {name}; review this patch",
+        )
         comment = (
             f"# Retired by deploy/patch_retire_enrichers.py: {reason}.\n"
             f"# Use the overlay replacement '{replacement}' instead.\n"

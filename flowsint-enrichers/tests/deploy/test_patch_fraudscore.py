@@ -119,7 +119,7 @@ def test_double_apply_fails_loudly(tmp_path):
     root = copy_upstream(tmp_path, REL)
     patch = load_patch("patch_fraudscore").patch
     patch(root)
-    with pytest.raises(AssertionError, match="already patched"):
+    with pytest.raises(SystemExit, match="already patched"):
         patch(root)
 
 
@@ -129,5 +129,5 @@ def test_changed_upstream_fails_loudly(tmp_path):
     p.write_text(
         p.read_text().replace('os.getenv("SCAMLYTICS_API_HOST", "api12")', "changed()")
     )
-    with pytest.raises(AssertionError, match="review this patch"):
+    with pytest.raises(SystemExit, match="review this patch"):
         load_patch("patch_fraudscore").patch(root)

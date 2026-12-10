@@ -4,12 +4,25 @@ Upstream kills the run at 100s and throws away everything Sherlock already found
 scan reads SHERLOCK_TIMEOUT (seconds, default 300) from the environment and, on timeout, parses
 whatever Sherlock already wrote to its output file instead of discarding it. Sherlock writes
 findings incrementally, so a timed-out run still yields the accounts found so far.
-Fails the build loudly if upstream changes the scan method's boundaries.
+
+Anchor checks fail loudly with SystemExit (a bare assert is stripped under ``python -O``)
+whenever the upstream source has drifted. NOTE: the repo vendors 1.2.11 while Dockerfile.api
+pins the ghcr.io/reconurge/flowsint-api:1.2.13 image; the anchors are verified against the
+vendored sources only, and the build re-verifies them against the image — if the file changed
+between those tags the build fails here, which is the intended tripwire. Re-check the anchors
+on any version bump.
 """
+
 import pathlib
 import sys
 
 REL = "flowsint-enrichers/src/flowsint_enrichers/social/to_sherlock.py"
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"patch_sherlock.py: {message}")
+
 
 NEW_SCAN = '''    async def scan(self, data: List[InputType]) -> List[OutputType]:
         """Run Sherlock per username. Timeout comes from SHERLOCK_TIMEOUT (default 300s);
@@ -97,16 +110,25 @@ NEW_SCAN = '''    async def scan(self, data: List[InputType]) -> List[OutputType
 def patch(root: pathlib.Path) -> None:
     p = root / REL
     s = p.read_text()
-    assert "SHERLOCK_TIMEOUT" not in s, "already patched"
-    assert s.count("import subprocess\n") == 1, "upstream to_sherlock.py changed; review this patch"
+    _require("SHERLOCK_TIMEOUT" not in s, "already patched")
+    _require(
+        s.count("import subprocess\n") == 1,
+        "upstream to_sherlock.py changed; review this patch",
+    )
     s = s.replace("import subprocess\n", "import os\nimport subprocess\n", 1)
-    assert s.count("from typing import List\n") == 1, "upstream to_sherlock.py changed; review this patch"
+    _require(
+        s.count("from typing import List\n") == 1,
+        "upstream to_sherlock.py changed; review this patch",
+    )
     s = s.replace("from typing import List\n", "from typing import Dict, List\n", 1)
     start = "    async def scan(self, data: List[InputType]) -> List[OutputType]:\n"
     end = "    def postprocess(\n"
-    assert s.count(start) == 1 and s.count(end) == 1, "upstream to_sherlock.py changed; review this patch"
+    _require(
+        s.count(start) == 1 and s.count(end) == 1,
+        "upstream to_sherlock.py changed; review this patch",
+    )
     i, j = s.index(start), s.index(end)
-    assert i < j, "upstream to_sherlock.py changed; review this patch"
+    _require(i < j, "upstream to_sherlock.py changed; review this patch")
     s = s[:i] + NEW_SCAN + s[j:]
     p.write_text(s)
     print("patched", p)

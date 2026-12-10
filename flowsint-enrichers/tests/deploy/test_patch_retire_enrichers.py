@@ -73,7 +73,7 @@ def test_double_apply_fails_loudly(tmp_path):
     root = copy_upstream(tmp_path, *(t[0] for t in TARGETS))
     patch = load_patch("patch_retire_enrichers").patch
     patch(root)
-    with pytest.raises(AssertionError, match="already patched"):
+    with pytest.raises(SystemExit, match="already patched"):
         patch(root)
 
 
@@ -82,5 +82,5 @@ def test_changed_upstream_fails_loudly(tmp_path):
     root = copy_upstream(tmp_path, *(t[0] for t in TARGETS))
     p = root / rel
     p.write_text(p.read_text().replace("@flowsint_enricher\n", ""))
-    with pytest.raises(AssertionError, match="review this patch"):
+    with pytest.raises(SystemExit, match="review this patch"):
         load_patch("patch_retire_enrichers").patch(root)

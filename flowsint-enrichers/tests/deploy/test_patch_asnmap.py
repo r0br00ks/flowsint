@@ -170,7 +170,7 @@ def test_double_apply_fails_loudly(tmp_path):
     root = copy_upstream(tmp_path, *ALL_FILES)
     patch = load_patch("patch_asnmap").patch
     patch(root)
-    with pytest.raises(AssertionError, match="already patched"):
+    with pytest.raises(SystemExit, match="already patched"):
         patch(root)
 
 
@@ -183,5 +183,14 @@ def test_changed_upstream_fails_loudly(tmp_path):
             "changed upstream",
         )
     )
-    with pytest.raises(AssertionError, match="review this patch"):
+    with pytest.raises(SystemExit, match="review this patch"):
+        load_patch("patch_asnmap").patch(root)
+
+
+def test_missing_asn_construction_fails_loudly(tmp_path):
+    """The asn_str fix must never be silently skipped in a file expected to build ASN objects."""
+    root = copy_upstream(tmp_path, *ALL_FILES)
+    p = root / CASES[0][1]  # ip/to_asn.py builds ASN objects
+    p.write_text(p.read_text().replace("asn = ASN(", "asn = make_asn("))
+    with pytest.raises(SystemExit, match="expected ASN construction not found"):
         load_patch("patch_asnmap").patch(root)
