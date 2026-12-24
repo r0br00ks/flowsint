@@ -14,7 +14,7 @@ the route and the service can never drift.
 
 Anchor checks fail loudly with SystemExit (a bare assert is stripped under ``python -O``) whenever
 the upstream source has drifted. NOTE: the repo vendors 1.2.11 while Dockerfile.api pins the
-ghcr.io/reconurge/flowsint-api:1.2.13 image; if auth.py or auth_service.py changed between those
+ghcr.io/flowsint/flowsint-api:1.2.13 image; if auth.py or auth_service.py changed between those
 tags the build fails here — that is the intended tripwire, so re-check the anchors on any version
 bump.
 """

@@ -10,7 +10,7 @@ SCAMLYTICS_API_HOST in the params schema so the vault path actually resolves it.
 
 Anchor checks fail loudly with SystemExit (a bare assert is stripped under ``python -O``)
 whenever the upstream source has drifted. NOTE: the repo vendors 1.2.11 while Dockerfile.api
-pins the ghcr.io/reconurge/flowsint-api:1.2.13 image; the anchors are verified against the
+pins the ghcr.io/flowsint/flowsint-api:1.2.13 image; the anchors are verified against the
 vendored sources only, and the build re-verifies them against the image — if the file changed
 between those tags the build fails here, which is the intended tripwire. Re-check the anchors
 on any version bump.

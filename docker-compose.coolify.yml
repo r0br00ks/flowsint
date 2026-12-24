@@ -269,7 +269,7 @@ services:
         condition: service_started
 
   app:
-    image: ghcr.io/reconurge/flowsint-app:${FLOWSINT_VERSION:-1.2.13}
+    image: ghcr.io/flowsint/flowsint-app:${FLOWSINT_VERSION:-1.2.13}
     restart: unless-stopped
     ports:
       - "${FLOWSINT_BIND_IP:-127.0.0.1}:${FLOWSINT_HOST_PORT:-2920}:8080"

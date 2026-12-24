@@ -15,7 +15,7 @@
 #    patch_dockertool.py makes upstream's Docker wrappers use the local binaries
 # Used by both the api and celery services so enrichers (which run in celery) see the same code.
 ARG FLOWSINT_VERSION=1.2.13
-FROM ghcr.io/reconurge/flowsint-api:${FLOWSINT_VERSION}
+FROM ghcr.io/flowsint/flowsint-api:${FLOWSINT_VERSION}
 USER root
 RUN pip --python /app/.venv/bin/python install --no-cache-dir openai==3.51.0
 RUN apt-get update \
