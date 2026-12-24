@@ -21,12 +21,32 @@ Behaviour rules:
 * a 429, 5xx or timeout is *unknown*, never a hit, and never reported as "no account".
 * concurrency is bounded (default 8), each site has a 10 s timeout, and the number of sites is capped
   (default 150, ``WMN_MAX_SITES`` env).
+* every ``uri_check`` is validated before use: http(s) scheme only, exactly one ``{account}`` in the
+  path or query, no userinfo, no private/loopback/link-local/reserved/multicast IP literal, no
+  local hostname, and only port 80/443 (or none). Entries that fail are dropped (with a counted
+  warning) rather than raising, and a corrupt on-disk cache is deleted and re-fetched once.
 
 Stable labels: each account is keyed on ``<site name>:<username>`` lower-cased, so re-runs merge. See
 RISKS (docstring) for the limits of cross-enricher dedup against Maigret/Sherlock.
+
+RISKS
+~~~~~
+
+* **DNS rebinding is not covered.** :func:`validate_uri_check` rejects IP literals and local hostnames
+  but does not resolve DNS, so a public name that currently points at a private IP (e.g. a host in the
+  list whose DNS record is changed, or a rebinding service) would still be requested. Concrete fix:
+  resolve the host and re-check the answer against the same private/loopback/link-local ranges
+  immediately before the request. That needs an async DNS lookup in the request path, which
+  ``osint_http`` (httpx) does not expose as a reusable hook, so it is left out rather than bolted on
+  as an untested thread.
+* **POST-only sites miss.** Only GET is issued against ``uri_check``; sites that need ``post_body`` /
+  ``headers`` will not match their ``e_string`` and are reported as a miss, never a false hit.
+* **Cross-tool dedupe is best-effort.** Labels are stable (``site:username``) so re-runs merge, but
+  Maigret/Sherlock use a different label format, so exact cross-enricher merge is not guaranteed.
 """
 
 import asyncio
+import ipaddress
 import json
 import os
 import tempfile
@@ -57,6 +77,12 @@ ADULT_CATS = {"adult", "xxx-porn", "xx nsfw xx"}
 # Statuses we are willing to inspect as an answer. 429/5xx are deliberately left out: ``osint_http``
 # retries them and then rejects, which this module treats as "unknown".
 CHECK_OK = (200, 201, 202, 203, 204, 206, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 405, 406, 410, 418, 451)
+
+# Only these explicit ports are accepted on a uri_check; any other port (or a bare scheme default) is
+# allowed, so an entry cannot point at a service on a non-standard port.
+_ALLOWED_PORTS = {80, 443}
+# Hostnames that always resolve to the local machine or the local network.
+_BLOCKED_SUFFIXES = (".local", ".internal", ".localdomain", ".localhost")
 
 
 def _int(value: Any) -> Optional[int]:
@@ -108,11 +134,59 @@ def is_adult(category: Any) -> bool:
     return str(category or "").strip().lower() in ADULT_CATS
 
 
-def parse_sites(raw_text: str, include_adult: bool = False) -> List[Dict[str, Any]]:
-    """The usable site entries from the raw wmn-data.json text.
+def validate_uri_check(uri_check: Any) -> bool:
+    """True only when ``uri_check`` is a safe http(s) profile URL template.
+
+    Rejects anything that could reach an internal or unexpected host: a non-http(s) scheme, a missing
+    or misplaced ``{account}`` (it must appear exactly once, in the path or query), userinfo, a
+    private / loopback / link-local / reserved / multicast / unspecified IP literal, a local hostname,
+    or a non-default port. It does **not** resolve DNS — a public name that happens to resolve to a
+    private IP passes here (see the DNS-rebinding note in the RISKS docstring).
+    """
+    if not isinstance(uri_check, str) or not uri_check:
+        return False
+    if uri_check.count("{account}") != 1:
+        return False
+    try:
+        parts = urlsplit(uri_check)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    if parts.username or parts.password:
+        return False
+    # {account} must sit in the path or query — never the scheme, host, port or fragment.
+    if "{account}" in parts.netloc or "{account}" in parts.fragment:
+        return False
+    if "{account}" not in parts.path and "{account}" not in parts.query:
+        return False
+    host = parts.hostname
+    if not host:
+        return False
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(_BLOCKED_SUFFIXES):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    if port is not None and port not in _ALLOWED_PORTS:
+        return False
+    return True
+
+
+def parse_sites(raw_text: str, include_adult: bool = False) -> Tuple[List[Dict[str, Any]], int]:
+    """The usable site entries and the count of dropped unsafe entries.
 
     Accepts a top-level list or a ``{"sites": [...]}`` object; skips ``valid=false``, the adult
-    categories (unless ``include_adult``) and entries with no ``uri_check``.
+    categories (unless ``include_adult``), entries with no ``uri_check``, and entries whose
+    ``uri_check`` fails :func:`validate_uri_check` (counted in the returned drop count).
     """
     try:
         data = json.loads(raw_text)
@@ -127,6 +201,7 @@ def parse_sites(raw_text: str, include_adult: bool = False) -> List[Dict[str, An
     if not isinstance(entries, list):
         entries = []
     sites: List[Dict[str, Any]] = []
+    dropped = 0
     for e in entries:
         if not isinstance(e, dict):
             continue
@@ -136,17 +211,36 @@ def parse_sites(raw_text: str, include_adult: bool = False) -> List[Dict[str, An
             continue
         if not e.get("uri_check"):
             continue
+        if not validate_uri_check(e["uri_check"]):
+            dropped += 1
+            continue
         sites.append(e)
-    return sites
+    return sites, dropped
 
 
-async def load_sites(include_adult: bool = False, timeout: float = 30.0) -> List[Dict[str, Any]]:
-    """The parsed site list, from the 7-day cache when fresh, otherwise fetched once."""
+def delete_cache() -> None:
+    """Remove the cache files (used when the cached list turns out to be corrupt)."""
+    for p in _cache_files():
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+async def load_sites(include_adult: bool = False, timeout: float = 30.0) -> Tuple[List[Dict[str, Any]], int]:
+    """The parsed, URL-validated site list and its dropped-entry count.
+
+    Served from the 7-day cache when fresh; a corrupt cache is deleted and the list re-fetched once
+    (a second failure then surfaces as ``oh.SourceError``)."""
     raw = read_cache()
-    if raw is None:
-        r = await oh.get(WMN_DATA_URL, timeout=timeout, max_bytes=WMN_MAX_BYTES, follow_redirects=False)
-        raw = r.text
-        write_cache(raw)
+    if raw is not None:
+        try:
+            return parse_sites(raw, include_adult=include_adult)
+        except oh.SourceError:
+            delete_cache()  # corrupt cache: throw it away and refetch once
+    r = await oh.get(WMN_DATA_URL, timeout=timeout, max_bytes=WMN_MAX_BYTES, follow_redirects=False)
+    raw = r.text
+    write_cache(raw)
     return parse_sites(raw, include_adult=include_adult)
 
 
@@ -171,15 +265,23 @@ def is_hit(status: int, body: str, site: Dict[str, Any]) -> bool:
 
 
 async def check_site(site: Dict[str, Any], account: str, semaphore: asyncio.Semaphore) -> Tuple[str, Dict[str, Any], str]:
-    """One site check: returns ``("hit"|"miss"|"unknown", site, url)``. 429/5xx/timeout are unknown."""
+    """One site check: returns ``("hit"|"miss"|"unknown", site, url)``. 429/5xx/timeout are unknown.
+
+    The GET does not follow redirects, and a 3xx is reported as *unknown* unless it is the site's own
+    ``e_code`` (some WhatsMyName entries use a 3xx as their "exists" code). A redirect we did not
+    follow is not evidence the account exists or that it does not."""
     url = substitute(site.get("uri_check") or "", account)
     try:
         async with semaphore:
-            r = await oh.get(url, timeout=SITE_TIMEOUT, ok=CHECK_OK, retries=0)
+            r = await oh.get(url, timeout=SITE_TIMEOUT, ok=CHECK_OK, retries=0, follow_redirects=False)
     except oh.SourceError:
         return ("unknown", site, url)
     body = r.text
-    return ("hit" if is_hit(r.status_code, body, site) else "miss", site, url)
+    status = r.status_code
+    e_code = _int(site.get("e_code"))
+    if 300 <= status < 400 and status != e_code:
+        return ("unknown", site, url)
+    return ("hit" if is_hit(status, body, site) else "miss", site, url)
 
 
 @flowsint_enricher
@@ -240,7 +342,9 @@ class UsernameToWmnSites(ActiveEnricher):
         if not u:
             return {"hits": [], "unknown": 0}
         include_adult = str(self.params.get("include_adult") or "no") == "yes"
-        sites = await load_sites(include_adult=include_adult)
+        sites, dropped = await load_sites(include_adult=include_adult)
+        if dropped:
+            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {dropped} site(s) had an unsafe uri_check (non-http(s) scheme, internal host, or a misplaced {{account}} placeholder) and were skipped."})
         max_sites = _int(self.params.get("max_sites")) or DEFAULT_MAX_SITES
         sites = sites[:max_sites]
         concurrency = _int(self.params.get("concurrency")) or DEFAULT_CONCURRENCY

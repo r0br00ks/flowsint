@@ -17,6 +17,7 @@ from flowsint_enrichers.social.to_wmn_sites import (
     parse_sites,
     read_cache,
     substitute,
+    validate_uri_check,
     write_cache,
 )
 from flowsint_types.username import Username
@@ -111,8 +112,9 @@ def test_parse_sites_skips_invalid_and_adult() -> None:
         {"name": "XXX", "uri_check": "https://x/{account}", "e_code": 200, "valid": True, "cat": "xxx-porn"},
         {"name": "NoUri", "e_code": 200, "valid": True},
     ]})
-    sites = parse_sites(raw)
+    sites, dropped = parse_sites(raw)
     assert [s["name"] for s in sites] == ["Good"]
+    assert dropped == 0
 
 
 def test_parse_sites_can_include_adult() -> None:
@@ -120,12 +122,14 @@ def test_parse_sites_can_include_adult() -> None:
         {"name": "Adult", "uri_check": "https://a/{account}", "e_code": 200, "valid": True, "cat": "adult"},
         {"name": "Good", "uri_check": "https://good/{account}", "e_code": 200, "valid": True},
     ]})
-    assert [s["name"] for s in parse_sites(raw, include_adult=True)] == ["Adult", "Good"]
+    sites, _ = parse_sites(raw, include_adult=True)
+    assert [s["name"] for s in sites] == ["Adult", "Good"]
 
 
 def test_parse_sites_accepts_a_bare_list() -> None:
     raw = json.dumps([{"name": "L", "uri_check": "https://l/{account}", "e_code": 200, "valid": True}])
-    assert [s["name"] for s in parse_sites(raw)] == ["L"]
+    sites, _ = parse_sites(raw)
+    assert [s["name"] for s in sites] == ["L"]
 
 
 def test_parse_sites_rejects_malformed_json() -> None:
@@ -166,7 +170,7 @@ def test_load_sites_uses_fresh_cache_without_network(monkeypatch, tmp_path) -> N
     write_cache(json.dumps({"sites": [{"name": "A", "uri_check": "https://a/{account}", "e_code": 200, "valid": True}]}))
     calls = _stub_get(monkeypatch, lambda url, kw: FakeResp())
 
-    sites = asyncio.run(load_sites())
+    sites, _ = asyncio.run(load_sites())
 
     assert [s["name"] for s in sites] == ["A"]
     assert calls == []  # served from cache, no HTTP
@@ -179,7 +183,7 @@ def test_load_sites_refetches_when_stale(monkeypatch, tmp_path) -> None:
     ts_path.write_text(str(time.time() - CACHE_TTL - 100))  # backdate
     calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new/{account}", "e_code": 200, "valid": True}]}))
 
-    sites = asyncio.run(load_sites())
+    sites, _ = asyncio.run(load_sites())
 
     assert [s["name"] for s in sites] == ["New"]
     assert len(calls) == 1  # one fetch for the stale list
@@ -236,3 +240,111 @@ def test_stable_labels_same_input_twice(make_enricher) -> None:
     b = make_enricher(UsernameToWmnSites, {"authorized": "yes"}).build(None, {"hits": [h]})
 
     assert a[0].nodeLabel == b[0].nodeLabel == "twitter:octocat"
+
+
+# ---- uri_check URL validation (F1 SSRF) -----------------------------------
+def test_validate_uri_check_rejects_internal_and_unsafe() -> None:
+    bad = [
+        "http://169.254.169.254/latest/meta-data/{account}",  # cloud metadata (link-local)
+        "http://10.0.0.1/{account}",  # private
+        "http://127.0.0.1/{account}",  # loopback
+        "http://192.168.1.1/{account}",  # private
+        "http://[::1]/{account}",  # loopback v6
+        "http://[fd00::1]/{account}",  # unique-local v6
+        "http://224.0.0.1/{account}",  # multicast
+        "http://localhost/{account}",
+        "http://foo.local/{account}",
+        "http://foo.internal/{account}",
+        "http://foo.localdomain/{account}",
+        "ftp://example.com/{account}",  # non-http scheme
+        "https://user:pass@example.com/{account}",  # userinfo
+        "https://{account}.example.com/x",  # {account} in the host
+        "https://example.com/{account}/{account}",  # two {account}
+        "https://example.com:8080/{account}",  # non-default port
+        "https://example.com/#{account}",  # {account} in the fragment
+        "https://example.com/",  # no {account}
+        "",  # empty
+    ]
+    for u in bad:
+        assert validate_uri_check(u) is False, u
+    good = [
+        "https://example.com/users/{account}",
+        "http://example.com/{account}",
+        "https://example.com/u/{account}?ref=x",
+        "https://example.com:443/{account}",
+        "https://example.com/search?q={account}",
+    ]
+    for u in good:
+        assert validate_uri_check(u) is True, u
+
+
+def test_parse_sites_counts_dropped_unsafe_entries() -> None:
+    raw = json.dumps({"sites": [
+        {"name": "Good", "uri_check": "https://good/{account}", "e_code": 200},
+        {"name": "Meta", "uri_check": "http://169.254.169.254/{account}", "e_code": 200},
+        {"name": "Ftp", "uri_check": "ftp://x/{account}", "e_code": 200},
+        {"name": "NoAccount", "uri_check": "https://x/", "e_code": 200},
+    ]})
+    sites, dropped = parse_sites(raw)
+    assert [s["name"] for s in sites] == ["Good"]
+    assert dropped == 3
+
+
+def test_unsafe_entries_are_dropped_not_raised(make_enricher, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(json.dumps({"sites": [
+        {"name": "Safe", "uri_check": "https://safe.example/{account}", "e_code": 200, "e_string": "yes", "valid": True},
+        {"name": "Meta", "uri_check": "http://169.254.169.254/{account}", "e_code": 200, "e_string": "ami", "valid": True},
+    ]}))
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(text="yes"))
+
+    out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
+
+    # the unsafe entry was dropped (no raise), only the safe site was checked and hit
+    assert len(out) == 1
+    assert out[0].platform == "Safe"
+    assert all("169.254.169.254" not in c["url"] for c in calls)
+    from flowsint_core.core.logger import Logger
+    assert any("unsafe uri_check" in str(m) for lvl, _, m in Logger.calls if lvl == "warn")
+
+
+# ---- redirects are not followed -------------------------------------------
+def test_3xx_is_unknown_unless_it_is_the_e_code(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+    calls: List[Dict[str, Any]] = []
+
+    async def _get(url, **kw):
+        calls.append(kw)
+        return FakeResp(status_code=302, text="redirecting")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "unknown"  # a redirect we did not follow is not a miss
+    assert calls[0]["follow_redirects"] is False
+
+
+def test_3xx_matching_e_code_is_processed(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 302, "e_string": "ok"}
+
+    async def _get(url, **kw):
+        return FakeResp(status_code=302, text="ok present")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "hit"
+
+
+# ---- corrupt cache (F2) ----------------------------------------------------
+def test_corrupt_cache_is_deleted_and_refetched(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache("this is not json {")  # corrupt
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new/{account}", "e_code": 200, "valid": True}]}))
+
+    sites, dropped = asyncio.run(load_sites())
+
+    assert [s["name"] for s in sites] == ["New"]
+    assert len(calls) == 1  # refetched exactly once
+    assert dropped == 0
+    assert "New" in (read_cache() or "")  # cache rewritten with valid data
