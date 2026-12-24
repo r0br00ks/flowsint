@@ -29,7 +29,7 @@ CLOUDFLARE_FALLBACK = [
 ]
 
 IP_STEPS = [
-    "ip_to_asn_ripestat", "ip_to_organization_rdap", "ip_to_ports_internetdb", "ip_to_vulns_internetdb",
+    "ip_to_asn_ripestat", "ip_to_geo_ipwhois", "ip_to_organization_rdap", "ip_to_ports_internetdb", "ip_to_vulns_internetdb",
     "ip_to_technologies_internetdb", "ip_to_hostnames_internetdb", "ip_to_greynoise", "ip_to_otx",
     "ip_to_blacklist_abusebox", "ip_to_ports_shodan",
 ]
@@ -37,12 +37,18 @@ WEBSITE_STEPS = ["website_to_security_headers", "website_to_tls_sslscan", "websi
 SHARED_RULES: Dict[str, List[str]] = {
     "Ip": IP_STEPS,
     "Website": WEBSITE_STEPS,
+    "ASN": ["asn_to_peers_peeringdb", "asn_to_prefixes_ripestat"],
+    "Organization": ["organization_to_domains_crtsh_org", "organization_to_legal_entities_gleif"],
     "Technology": ["technology_to_cves_hexbrain"],
     "Cve": ["cve_to_findings_defectdojo", "cve_to_epss_kev"],
     "Email": ["email_to_username", "email_to_gravatar", "email_to_github_accounts", "email_to_pgp_identities"],
+    "Username": ["username_to_profiles_public", "username_to_github_deep"],
 }
 # Outputs of these are leaves: not fed forward (archived URLs and code hits are not live targets).
-NO_FOLLOW = {"domain_to_tld_variants", "domain_to_wayback_urls", "domain_to_github_code", "ip_to_ports_internetdb", "ip_to_ports_shodan"}
+NO_FOLLOW = {
+    "domain_to_tld_variants", "domain_to_wayback_urls", "domain_to_github_code",
+    "domain_to_urlscan_scans", "ip_to_ports_internetdb", "ip_to_ports_shodan",
+}
 
 
 async def cdn_networks() -> List[Any]:
@@ -85,6 +91,12 @@ class MachineEnricher(ParamsEnricher):
     def rules(self) -> Dict[str, List[str]]:
         return self.RULES
 
+    def rules_for(self, depth: int, type_name: str) -> List[str]:
+        return self.rules().get(type_name, [])
+
+    def step_params(self) -> Dict[str, Dict[str, str]]:
+        return self.STEP_PARAMS
+
     @staticmethod
     def _key(obj: Any) -> str:
         return type(obj).__name__ + json.dumps(obj.model_dump(mode="json", exclude={"nodeLabel"}), sort_keys=True, default=str)
@@ -92,7 +104,7 @@ class MachineEnricher(ParamsEnricher):
     async def _run_step(self, sem: asyncio.Semaphore, name: str, item: Any) -> Tuple[str, Any, List[Any]]:
         async with sem:
             try:
-                sub = ENRICHER_REGISTRY.get_enricher(name, self.sketch_id, self.scan_id, vault=self.vault, params=dict(self.STEP_PARAMS.get(name, {})))
+                sub = ENRICHER_REGISTRY.get_enricher(name, self.sketch_id, self.scan_id, vault=self.vault, params=dict(self.step_params().get(name, {})))
                 raw = await sub.execute([item.model_dump(mode="json")])
             except Exception as e:  # a failing step must not stop the machine
                 Logger.error(self.sketch_id, {"message": f"[machine] {name} failed: {e}"})
@@ -154,7 +166,7 @@ class MachineEnricher(ParamsEnricher):
                     if len(fresh.setdefault(tname, [])) < cap:
                         fresh[tname].append(o)
             stats["entities"] += sum(len(v) for v in fresh.values())
-            frontier = [(o, rules.get(t, [])) for t, items in fresh.items() for o in items if rules.get(t)]
+            frontier = [(o, self.rules_for(depth, t)) for t, items in fresh.items() for o in items if self.rules_for(depth, t)]
         return stats
 
     async def scan(self, data: List[Any]) -> List[Dict[str, Any]]:

@@ -11,7 +11,7 @@ class MachineUsernameRecon(MachineEnricher):
 
     InputType = Username
     OutputType = Username
-    ROOT_STEPS = ["username_to_device_hudsonrock"]
+    ROOT_STEPS = ["username_to_profiles_public", "username_to_github_deep", "username_to_device_hudsonrock"]
     RULES: Dict[str, List[str]] = {}
 
     @classmethod
