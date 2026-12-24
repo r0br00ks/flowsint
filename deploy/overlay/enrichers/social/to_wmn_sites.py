@@ -22,9 +22,10 @@ Behaviour rules:
 * concurrency is bounded (default 8), each site has a 10 s timeout, and the number of sites is capped
   (default 150, ``WMN_MAX_SITES`` env).
 * every ``uri_check`` is validated before use: http(s) scheme only, exactly one ``{account}`` in the
-  path or query, no userinfo, no private/loopback/link-local/reserved/multicast IP literal, no
-  local hostname, and only port 80/443 (or none). Entries that fail are dropped (with a counted
-  warning) rather than raising, and a corrupt on-disk cache is deleted and re-fetched once.
+  path or query, no userinfo, no IP literal or numeric shorthand host (only an ASCII dotted domain
+  name), no local hostname, and only port 80/443 (or none). Entries that fail are dropped (with a
+  counted warning) rather than raising, and a corrupt or wrong-shape on-disk cache is deleted and
+  re-fetched once.
 
 Stable labels: each account is keyed on ``<site name>:<username>`` lower-cased, so re-runs merge. See
 RISKS (docstring) for the limits of cross-enricher dedup against Maigret/Sherlock.
@@ -32,13 +33,17 @@ RISKS (docstring) for the limits of cross-enricher dedup against Maigret/Sherloc
 RISKS
 ~~~~~
 
-* **DNS rebinding is not covered.** :func:`validate_uri_check` rejects IP literals and local hostnames
-  but does not resolve DNS, so a public name that currently points at a private IP (e.g. a host in the
-  list whose DNS record is changed, or a rebinding service) would still be requested. Concrete fix:
-  resolve the host and re-check the answer against the same private/loopback/link-local ranges
-  immediately before the request. That needs an async DNS lookup in the request path, which
-  ``osint_http`` (httpx) does not expose as a reusable hook, so it is left out rather than bolted on
-  as an untested thread.
+* **DNS rebinding is not covered.** :func:`validate_uri_check` rejects IP literals, numeric shorthand
+  and local hostnames but does not resolve DNS, so a public name that currently points at a private IP
+  (e.g. a host in the list whose DNS record is changed, or a rebinding service) would still be
+  requested. Concrete fix: resolve the host and re-check the answer against the same
+  private/loopback/link-local ranges immediately before the request. That needs an async DNS lookup in
+  the request path, which ``osint_http`` (httpx) does not expose as a reusable hook, so it is left out
+  rather than bolted on as an untested thread.
+* **IP-literal and single-label hosts are dropped on purpose.** A WMN entry whose ``uri_check`` uses a
+  raw IP address, a numeric shorthand, or a single-label host is rejected outright rather than
+  range-checked, because the sites in the list are named (dotted) domains. If a future list adds a
+  legitimate IP-literal or single-label entry, it will be skipped.
 * **POST-only sites miss.** Only GET is issued against ``uri_check``; sites that need ``post_body`` /
   ``headers`` will not match their ``e_string`` and are reported as a miss, never a false hit.
 * **Cross-tool dedupe is best-effort.** Labels are stable (``site:username``) so re-runs merge, but
@@ -49,11 +54,14 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
+
+import httpx
 
 from flowsint_core.core.logger import Logger
 from flowsint_enrichers import osint_http as oh
@@ -78,11 +86,14 @@ ADULT_CATS = {"adult", "xxx-porn", "xx nsfw xx"}
 # retries them and then rejects, which this module treats as "unknown".
 CHECK_OK = (200, 201, 202, 203, 204, 206, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 405, 406, 410, 418, 451)
 
-# Only these explicit ports are accepted on a uri_check; any other port (or a bare scheme default) is
-# allowed, so an entry cannot point at a service on a non-standard port.
+# Only these explicit ports are accepted on a uri_check; any other port is rejected, so an entry
+# cannot point at a service on a non-standard port.
 _ALLOWED_PORTS = {80, 443}
 # Hostnames that always resolve to the local machine or the local network.
 _BLOCKED_SUFFIXES = (".local", ".internal", ".localdomain", ".localhost")
+# A single hostname label: letters, digits and hyphens, 1-63 chars. The host must be ASCII and this
+# regex rejects any numeric/hex/octal shorthand label before it reaches the resolver.
+_HOST_LABEL = re.compile(r"[a-z0-9-]{1,63}\Z")
 
 
 def _int(value: Any) -> Optional[int]:
@@ -135,13 +146,17 @@ def is_adult(category: Any) -> bool:
 
 
 def validate_uri_check(uri_check: Any) -> bool:
-    """True only when ``uri_check`` is a safe http(s) profile URL template.
+    """True only when ``uri_check`` is a safe http(s) profile URL template on a named host.
 
     Rejects anything that could reach an internal or unexpected host: a non-http(s) scheme, a missing
-    or misplaced ``{account}`` (it must appear exactly once, in the path or query), userinfo, a
-    private / loopback / link-local / reserved / multicast / unspecified IP literal, a local hostname,
-    or a non-default port. It does **not** resolve DNS — a public name that happens to resolve to a
-    private IP passes here (see the DNS-rebinding note in the RISKS docstring).
+    or misplaced ``{account}`` (it must appear exactly once, in the path or query), userinfo, any IP
+    literal (IPv4 or IPv6), any numeric/hex/octal/shorthand host the C resolver would read as an
+    address (``2130706433``, ``0x7f.1``, ``127.1``, ``0177.0.0.1``, ``0``, ``169.254.43518``), any
+    non-ASCII host (including the Unicode dot forms U+3002/U+FF0E/U+FF61), a local hostname, or a
+    non-default port. A host is accepted only as an ASCII domain name: at least one dot, each label
+    ``[a-z0-9-]{1,63}`` with no leading/trailing hyphen, and a last label that is not all digits and
+    does not start with ``0x``. It does **not** resolve DNS — a public name that happens to resolve to
+    a private IP passes here (see the DNS-rebinding note in the RISKS docstring).
     """
     if not isinstance(uri_check, str) or not uri_check:
         return False
@@ -163,14 +178,27 @@ def validate_uri_check(uri_check: Any) -> bool:
     host = parts.hostname
     if not host:
         return False
+    if not host.isascii():
+        return False  # Unicode dots / digits / look-alikes are rejected outright
     host = host.lower().rstrip(".")
     if host == "localhost" or host.endswith(_BLOCKED_SUFFIXES):
         return False
+    # Reject every IP literal (IPv4 or IPv6), however written, including ones the range check used to
+    # pass through. WMN sites are named domains, so no valid entry needs a literal address.
     try:
-        ip = ipaddress.ip_address(host)
+        ipaddress.ip_address(host)
+        return False
     except ValueError:
-        ip = None
-    if ip is not None and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        pass
+    # The remaining numeric notations (decimal, hex, octal, shorthand) are not parsed by ipaddress;
+    # reject them by requiring a real dotted domain name whose last label is not a number.
+    if "." not in host:
+        return False
+    labels = host.split(".")
+    if any(not label or not _HOST_LABEL.fullmatch(label) or label.startswith("-") or label.endswith("-") for label in labels):
+        return False
+    tld = labels[-1]
+    if tld.isdigit() or tld.startswith("0x"):
         return False
     try:
         port = parts.port
@@ -186,11 +214,13 @@ def parse_sites(raw_text: str, include_adult: bool = False) -> Tuple[List[Dict[s
 
     Accepts a top-level list or a ``{"sites": [...]}`` object; skips ``valid=false``, the adult
     categories (unless ``include_adult``), entries with no ``uri_check``, and entries whose
-    ``uri_check`` fails :func:`validate_uri_check` (counted in the returned drop count).
+    ``uri_check`` fails :func:`validate_uri_check` (counted in the returned drop count). A document
+    that is not JSON, that parses to the wrong shape (no non-empty site list), or that nests too
+    deeply raises ``oh.SourceError`` so the caller can treat it as a corrupt cache.
     """
     try:
         data = json.loads(raw_text)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise oh.SourceError(f"wmn-data.json is not valid JSON: {e}") from e
     if isinstance(data, dict):
         entries = data.get("sites")
@@ -198,8 +228,8 @@ def parse_sites(raw_text: str, include_adult: bool = False) -> Tuple[List[Dict[s
         entries = data
     else:
         entries = None
-    if not isinstance(entries, list):
-        entries = []
+    if not isinstance(entries, list) or not entries:
+        raise oh.SourceError("wmn-data.json has no site list (wrong shape or empty)")
     sites: List[Dict[str, Any]] = []
     dropped = 0
     for e in entries:
@@ -274,7 +304,10 @@ async def check_site(site: Dict[str, Any], account: str, semaphore: asyncio.Sema
     try:
         async with semaphore:
             r = await oh.get(url, timeout=SITE_TIMEOUT, ok=CHECK_OK, retries=0, follow_redirects=False)
-    except oh.SourceError:
+    except (oh.SourceError, httpx.InvalidURL, httpx.HTTPError):
+        # 429/5xx/timeout (SourceError), a template the client refuses to parse (InvalidURL, which in
+        # httpx is not a subclass of HTTPError), or any other httpx error that escaped the helper are
+        # all "unknown": one bad site must not fail the run for every username.
         return ("unknown", site, url)
     body = r.text
     status = r.status_code
@@ -358,7 +391,7 @@ class UsernameToWmnSites(ActiveEnricher):
             elif status == "unknown":
                 unknown += 1
         if unknown:
-            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {unknown} site(s) answered unknown for {u} (rate-limited or failed); those are not counted as 'no account'."})
+            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {unknown} site(s) answered unknown for {u} (rate-limited, failed, or a redirect we did not follow); those are not counted as 'no account'."})
         return {"hits": hits, "unknown": unknown}
 
     def build(self, item, data: Dict[str, Any]) -> List[SocialAccount]:

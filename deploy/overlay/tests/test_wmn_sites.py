@@ -5,6 +5,9 @@ import json
 import time
 from typing import Any, Dict, List
 
+import httpx
+import pytest
+
 from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers.social.to_wmn_sites import (
     CACHE_TTL,
@@ -106,10 +109,10 @@ def test_429_is_unknown_not_a_hit(monkeypatch) -> None:
 # ---- parsing / filtering --------------------------------------------------
 def test_parse_sites_skips_invalid_and_adult() -> None:
     raw = json.dumps({"sites": [
-        {"name": "Good", "uri_check": "https://good/{account}", "e_code": 200, "valid": True},
-        {"name": "BadValid", "uri_check": "https://bad/{account}", "e_code": 200, "valid": False},
-        {"name": "Adult", "uri_check": "https://a/{account}", "e_code": 200, "valid": True, "cat": "adult"},
-        {"name": "XXX", "uri_check": "https://x/{account}", "e_code": 200, "valid": True, "cat": "xxx-porn"},
+        {"name": "Good", "uri_check": "https://good.example/{account}", "e_code": 200, "valid": True},
+        {"name": "BadValid", "uri_check": "https://bad.example/{account}", "e_code": 200, "valid": False},
+        {"name": "Adult", "uri_check": "https://a.example/{account}", "e_code": 200, "valid": True, "cat": "adult"},
+        {"name": "XXX", "uri_check": "https://x.example/{account}", "e_code": 200, "valid": True, "cat": "xxx-porn"},
         {"name": "NoUri", "e_code": 200, "valid": True},
     ]})
     sites, dropped = parse_sites(raw)
@@ -119,15 +122,15 @@ def test_parse_sites_skips_invalid_and_adult() -> None:
 
 def test_parse_sites_can_include_adult() -> None:
     raw = json.dumps({"sites": [
-        {"name": "Adult", "uri_check": "https://a/{account}", "e_code": 200, "valid": True, "cat": "adult"},
-        {"name": "Good", "uri_check": "https://good/{account}", "e_code": 200, "valid": True},
+        {"name": "Adult", "uri_check": "https://a.example/{account}", "e_code": 200, "valid": True, "cat": "adult"},
+        {"name": "Good", "uri_check": "https://good.example/{account}", "e_code": 200, "valid": True},
     ]})
     sites, _ = parse_sites(raw, include_adult=True)
     assert [s["name"] for s in sites] == ["Adult", "Good"]
 
 
 def test_parse_sites_accepts_a_bare_list() -> None:
-    raw = json.dumps([{"name": "L", "uri_check": "https://l/{account}", "e_code": 200, "valid": True}])
+    raw = json.dumps([{"name": "L", "uri_check": "https://l.example/{account}", "e_code": 200, "valid": True}])
     sites, _ = parse_sites(raw)
     assert [s["name"] for s in sites] == ["L"]
 
@@ -167,7 +170,7 @@ def test_cache_missing_is_none(monkeypatch, tmp_path) -> None:
 
 def test_load_sites_uses_fresh_cache_without_network(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
-    write_cache(json.dumps({"sites": [{"name": "A", "uri_check": "https://a/{account}", "e_code": 200, "valid": True}]}))
+    write_cache(json.dumps({"sites": [{"name": "A", "uri_check": "https://a.example/{account}", "e_code": 200, "valid": True}]}))
     calls = _stub_get(monkeypatch, lambda url, kw: FakeResp())
 
     sites, _ = asyncio.run(load_sites())
@@ -178,10 +181,10 @@ def test_load_sites_uses_fresh_cache_without_network(monkeypatch, tmp_path) -> N
 
 def test_load_sites_refetches_when_stale(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
-    write_cache(json.dumps({"sites": [{"name": "Old", "uri_check": "https://old/{account}", "e_code": 200, "valid": True}]}))
+    write_cache(json.dumps({"sites": [{"name": "Old", "uri_check": "https://old.example/{account}", "e_code": 200, "valid": True}]}))
     data_path, ts_path = _cache_files()
     ts_path.write_text(str(time.time() - CACHE_TTL - 100))  # backdate
-    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new/{account}", "e_code": 200, "valid": True}]}))
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new.example/{account}", "e_code": 200, "valid": True}]}))
 
     sites, _ = asyncio.run(load_sites())
 
@@ -226,7 +229,7 @@ def test_hit_emits_stable_label_and_confidence(make_enricher, monkeypatch, tmp_p
 
 def test_m_string_present_means_miss(make_enricher, monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
-    write_cache(json.dumps({"sites": [{"name": "X", "uri_check": "https://x/{account}", "e_code": 200, "e_string": "found", "m_string": "not found", "valid": True}]}))
+    write_cache(json.dumps({"sites": [{"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200, "e_string": "found", "m_string": "not found", "valid": True}]}))
     _stub_get(monkeypatch, lambda url, kw: FakeResp(text="this says not found"))
 
     out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
@@ -243,44 +246,104 @@ def test_stable_labels_same_input_twice(make_enricher) -> None:
 
 
 # ---- uri_check URL validation (F1 SSRF) -----------------------------------
-def test_validate_uri_check_rejects_internal_and_unsafe() -> None:
-    bad = [
-        "http://169.254.169.254/latest/meta-data/{account}",  # cloud metadata (link-local)
-        "http://10.0.0.1/{account}",  # private
-        "http://127.0.0.1/{account}",  # loopback
-        "http://192.168.1.1/{account}",  # private
-        "http://[::1]/{account}",  # loopback v6
-        "http://[fd00::1]/{account}",  # unique-local v6
-        "http://224.0.0.1/{account}",  # multicast
-        "http://localhost/{account}",
-        "http://foo.local/{account}",
-        "http://foo.internal/{account}",
-        "http://foo.localdomain/{account}",
-        "ftp://example.com/{account}",  # non-http scheme
-        "https://user:pass@example.com/{account}",  # userinfo
-        "https://{account}.example.com/x",  # {account} in the host
-        "https://example.com/{account}/{account}",  # two {account}
-        "https://example.com:8080/{account}",  # non-default port
-        "https://example.com/#{account}",  # {account} in the fragment
-        "https://example.com/",  # no {account}
-        "",  # empty
-    ]
-    for u in bad:
-        assert validate_uri_check(u) is False, u
-    good = [
-        "https://example.com/users/{account}",
-        "http://example.com/{account}",
-        "https://example.com/u/{account}?ref=x",
-        "https://example.com:443/{account}",
-        "https://example.com/search?q={account}",
-    ]
-    for u in good:
-        assert validate_uri_check(u) is True, u
+# A representative table-driven subset of the reviewer's 132 adversarial templates, one case per
+# bypass class (dotted/bracketed IP literals, decimal, hex, octal, shorthand, zero, Unicode dots,
+# CGNAT, local hostnames, schemes, userinfo, {account} placement, ports).
+BAD_URI_CHECKS = [
+    # IP literals (IPv4 dotted and IPv6 bracketed) — all rejected outright, even public ones
+    "http://127.0.0.1/{account}",
+    "http://169.254.169.254/latest/meta-data/{account}",
+    "http://10.0.0.1/{account}",
+    "http://192.168.1.1/{account}",
+    "http://172.16.0.1/{account}",
+    "http://[::1]/{account}",
+    "http://[::]/{account}",
+    "http://[fd00::1]/{account}",
+    "http://[fe80::1]/{account}",
+    "http://[::ffff:127.0.0.1]/{account}",
+    "http://[::127.0.0.1]/{account}",
+    "http://224.0.0.1/{account}",
+    "http://240.0.0.1/{account}",
+    "https://8.8.8.8/{account}",
+    # CGNAT / shared address space (100.64.0.0/10), literal and decimal
+    "http://100.64.0.1/{account}",
+    "http://1681915905/{account}",
+    # decimal integer notation
+    "http://2130706433/{account}",
+    "http://3232235777/{account}",
+    "http://2852039166/latest/meta-data/{account}",
+    "http://2130706433:80/u?n={account}",
+    # hex notation
+    "http://0x7f.1/{account}",
+    "http://0x7f000001/{account}",
+    "http://0x7f.0x0.0x0.0x1/{account}",
+    "http://0xA9FEA9FE/latest/meta-data/{account}",
+    # octal / shorthand / zero
+    "http://0177.0.0.1/{account}",
+    "http://127.1/{account}",
+    "http://127.0.1/x?u={account}",
+    "http://169.254.43518/{account}",
+    "http://0/{account}",
+    # Unicode dot hosts (U+3002 / U+FF0E / U+FF61) — non-ASCII
+    "http://127\u30020\u30020\u30021/{account}",
+    "http://127\uff0e0\uff0e0\uff0e1/{account}",
+    "http://127\uff610\uff610\uff611/{account}",
+    # local / reserved hostnames (any case, with/without trailing dot)
+    "http://localhost/{account}",
+    "http://LOCALHOST/{account}",
+    "http://localhost./{account}",
+    "http://foo.local/{account}",
+    "http://foo.internal/{account}",
+    "http://foo.localdomain/{account}",
+    "http://foo.localhost/{account}",
+    # non-http scheme
+    "ftp://example.com/{account}",
+    "file:///etc/passwd/{account}",
+    "data:text/plain,{account}",
+    # userinfo
+    "https://user:pass@example.com/{account}",
+    "https://a@127.0.0.1/{account}",
+    "https://@127.0.0.1/{account}",
+    # {account} placement
+    "https://{account}.example.com/x",  # in the host
+    "https://example.com/{account}/{account}",  # twice
+    "https://example.com/#{account}",  # in the fragment
+    "https://example.com/",  # missing
+    "",  # empty
+    # non-default ports
+    "https://example.com:8080/{account}",
+    "https://example.com:8443/{account}",
+    "https://example.com:0/{account}",
+    "https://example.com:65536/{account}",
+]
+
+GOOD_URI_CHECKS = [
+    "https://example.com/users/{account}",
+    "http://example.com/{account}",
+    "https://example.com/u/{account}?ref=x",
+    "https://example.com:443/{account}",
+    "https://example.com/search?q={account}",
+    "https://www.example.com/{account}",
+    "https://example.com/a/b/{account}",
+    "https://example.xn--p1ai/{account}",  # punycode TLD still passes
+    "https://example.com/@{account}",  # @ in the path is fine
+    "https://example.com/u%20x/{account}",  # percent-encoded path
+]
+
+
+@pytest.mark.parametrize("uri", BAD_URI_CHECKS)
+def test_validate_uri_check_rejects(uri: str) -> None:
+    assert validate_uri_check(uri) is False
+
+
+@pytest.mark.parametrize("uri", GOOD_URI_CHECKS)
+def test_validate_uri_check_accepts(uri: str) -> None:
+    assert validate_uri_check(uri) is True
 
 
 def test_parse_sites_counts_dropped_unsafe_entries() -> None:
     raw = json.dumps({"sites": [
-        {"name": "Good", "uri_check": "https://good/{account}", "e_code": 200},
+        {"name": "Good", "uri_check": "https://good.example/{account}", "e_code": 200},
         {"name": "Meta", "uri_check": "http://169.254.169.254/{account}", "e_code": 200},
         {"name": "Ftp", "uri_check": "ftp://x/{account}", "e_code": 200},
         {"name": "NoAccount", "uri_check": "https://x/", "e_code": 200},
@@ -336,11 +399,56 @@ def test_3xx_matching_e_code_is_processed(monkeypatch) -> None:
     assert status == "hit"
 
 
+# ---- httpx errors in check_site (F2) --------------------------------------
+def test_check_site_unknown_on_httpx_invalid_url(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+
+    async def _get(url, **kw):
+        raise httpx.InvalidURL("bad url")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "unknown"
+
+
+def test_check_site_unknown_on_generic_httpx_error(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+
+    async def _get(url, **kw):
+        raise httpx.HTTPError("connection gone")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "unknown"
+
+
+def test_one_bad_template_does_not_fail_the_run(make_enricher, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(json.dumps({"sites": [
+        {"name": "Good", "uri_check": "https://good.example/{account}", "e_code": 200, "e_string": "yes", "valid": True},
+        {"name": "Bad", "uri_check": "https://x.example/{account}", "e_code": 200, "valid": True},
+    ]}))
+
+    async def _get(url, **kw):
+        if "good.example" in url:
+            return FakeResp(text="yes")
+        raise httpx.InvalidURL("bad")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
+
+    # the bad template produced "unknown", not a failure; the good hit survives
+    assert [o.platform for o in out] == ["Good"]
+
+
 # ---- corrupt cache (F2) ----------------------------------------------------
 def test_corrupt_cache_is_deleted_and_refetched(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
     write_cache("this is not json {")  # corrupt
-    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new/{account}", "e_code": 200, "valid": True}]}))
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new.example/{account}", "e_code": 200, "valid": True}]}))
 
     sites, dropped = asyncio.run(load_sites())
 
@@ -348,3 +456,34 @@ def test_corrupt_cache_is_deleted_and_refetched(monkeypatch, tmp_path) -> None:
     assert len(calls) == 1  # refetched exactly once
     assert dropped == 0
     assert "New" in (read_cache() or "")  # cache rewritten with valid data
+
+
+# ---- wrong-shape / nested cache (F3) --------------------------------------
+@pytest.mark.parametrize("bad", [
+    '{"message": "rate limit"}',  # valid JSON, no site list
+    '[]',  # empty list
+    'null',
+    '{}',
+    '{"sites": "oops"}',  # sites is not a list
+    '{"sites": []}',  # empty sites list
+])
+def test_wrong_shape_cache_is_refetched(monkeypatch, tmp_path, bad) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(bad)
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new.example/{account}", "e_code": 200, "valid": True}]}))
+
+    sites, _ = asyncio.run(load_sites())
+
+    assert [s["name"] for s in sites] == ["New"]
+    assert len(calls) == 1  # treated as corrupt and refetched once
+
+
+def test_deeply_nested_cache_is_refetched(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache("[" * 20000 + "]" * 20000)  # json.loads raises RecursionError
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(payload={"sites": [{"name": "New", "uri_check": "https://new.example/{account}", "e_code": 200, "valid": True}]}))
+
+    sites, _ = asyncio.run(load_sites())
+
+    assert [s["name"] for s in sites] == ["New"]
+    assert len(calls) == 1
