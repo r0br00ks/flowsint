@@ -306,3 +306,37 @@ def test_env_strips_whitespace_and_uses_default(monkeypatch):
 
     assert oh.env("OVERLAY_TEST_VALUE") == "a-value"
     assert oh.env("OVERLAY_TEST_MISSING", "fallback") == "fallback"
+
+
+def test_a_response_over_the_size_cap_is_refused(monkeypatch, sleeps):
+    install(monkeypatch, FakeResponse(200, "x" * 20))
+
+    with pytest.raises(oh.SourceError, match="too large"):
+        asyncio.run(oh.get("https://example.test/big", max_bytes=5))
+
+    assert sleeps == []
+
+
+def test_a_response_under_the_size_cap_passes(monkeypatch, sleeps):
+    install(monkeypatch, FakeResponse(200, "x" * 4))
+
+    response = asyncio.run(oh.get("https://example.test/small", max_bytes=5))
+
+    assert response.text == "xxxx"
+
+
+def test_check_size_uses_content_then_text():
+    class Under:
+        content = b"y" * 4
+
+    class OverContent:
+        content = b"y" * 6
+
+    class OverText:
+        text = "z" * 6
+
+    assert oh.check_size(Under(), "https://example.test/", max_bytes=5) is not None
+    with pytest.raises(oh.SourceError, match="too large"):
+        oh.check_size(OverContent(), "https://example.test/", max_bytes=5)
+    with pytest.raises(oh.SourceError, match="too large"):
+        oh.check_size(OverText(), "https://example.test/", max_bytes=5)

@@ -1,4 +1,6 @@
-from typing import Any, Dict, List
+import html
+import re
+from typing import Dict, List
 
 from flowsint_core.core.logger import Logger
 from flowsint_core.utils import is_valid_domain
@@ -7,10 +9,20 @@ from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.domain import Domain
 
+# RapidDNS's subdomain page can list thousands of rows; keep the parse bounded and defensive.
+RAPIDDNS_MAX_ROWS = 2000
+RAPIDDNS_MAX_NAMES = 1000
+
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _strip_html(cell: str) -> str:
+    return html.unescape(_TAG.sub(" ", cell)).strip()
+
 
 @flowsint_enricher
 class DomainToSubdomainsPassive(FetchEnricher):
-    """[CertSpotter, HackerTarget, urlscan, Shodan] Subdomains from several passive sources at once (Shodan only when SHODAN_API_KEY is set on the container)."""
+    """[CertSpotter, HackerTarget, urlscan, Shodan, subdomain.center, RapidDNS] Subdomains from several passive sources at once (Shodan only when SHODAN_API_KEY is set on the container)."""
 
     InputType = Domain
     OutputType = Domain
@@ -57,10 +69,37 @@ class DomainToSubdomainsPassive(FetchEnricher):
         j = await oh.get_json(f"https://api.shodan.io/dns/domain/{d}", params={"key": key})
         return [f"{s}.{d}" for s in j.get("subdomains", []) if s and s != "*" and not s.startswith("_")]
 
+    async def _subdomaincenter(self, d: str) -> List[str]:
+        j = await oh.get_json("https://api.subdomain.center/", params={"domain": d})
+        if not isinstance(j, list):
+            raise oh.SourceError("subdomain.center answered something that is not a list")
+        return [str(s).strip() for s in j if isinstance(s, str)]
+
+    async def _rapiddns(self, d: str) -> List[str]:
+        r = await oh.get(f"https://rapiddns.io/subdomain/{d}", params={"full": "1"}, timeout=30.0)
+        names: List[str] = []
+        seen: set = set()
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", r.text, re.I | re.S)[:RAPIDDNS_MAX_ROWS]:
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.I | re.S)
+            if not cells:
+                continue
+            val = _strip_html(cells[0]).lower().rstrip(".")
+            if val and val not in seen and is_valid_domain(val):
+                seen.add(val)
+                names.append(val)
+        return names[:RAPIDDNS_MAX_NAMES]
+
     async def fetch(self, item) -> Dict[str, List[str]]:
         d = item.domain.lower()
         found: Dict[str, List[str]] = {}
-        for label, fn in (("certspotter", self._certspotter), ("hackertarget", self._hackertarget), ("urlscan", self._urlscan), ("shodan", self._shodan)):
+        for label, fn in (
+            ("certspotter", self._certspotter),
+            ("hackertarget", self._hackertarget),
+            ("urlscan", self._urlscan),
+            ("shodan", self._shodan),
+            ("subdomain.center", self._subdomaincenter),
+            ("rapiddns", self._rapiddns),
+        ):
             try:
                 for n in await fn(d):
                     n = n.strip().lower().lstrip("*.")
