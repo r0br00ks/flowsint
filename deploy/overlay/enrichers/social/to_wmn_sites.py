@@ -18,7 +18,13 @@ Behaviour rules:
 * a site is a hit *only* when the response status equals ``e_code`` AND ``e_string`` (if present) is
   in the body AND ``m_string`` (if present) is NOT in the body. ``m_code`` is carried but not part of
   the hit test (the status match against ``e_code`` already covers the miss case).
-* a 429, 5xx or timeout is *unknown*, never a hit, and never reported as "no account".
+* a 403 or 429, or a body that reads as a bot-challenge (``cf-chl``, "Just a moment", "Attention
+  Required", "captcha", ...), is *blocked* — the site refused to answer, so it is counted in the
+  summary and never reported as "no account". A 5xx or timeout is *unknown*, also never "no account".
+* a hit is re-checked against a negative control: the same site is requested again with an invented
+  account name (``zq`` + 14 hex chars from a hash of site+target). If the control *also* hits, the
+  site's result is dropped and counted as ``uncertain-control-hit`` (the site reports "exists" for
+  anything). Controls reuse the same bounded concurrency and count against the same run.
 * concurrency is bounded (default 8), each site has a 10 s timeout, and the number of sites is capped
   (default 150, ``WMN_MAX_SITES`` env).
 * every ``uri_check`` is validated before use: http(s) scheme only, exactly one ``{account}`` in the
@@ -51,6 +57,7 @@ RISKS
 """
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import os
@@ -82,9 +89,24 @@ SITE_TIMEOUT = 10.0
 # "xxx-porn" are kept too so the filter survives a schema rename and matches the requested wording.
 ADULT_CATS = {"adult", "xxx-porn", "xx nsfw xx"}
 
-# Statuses we are willing to inspect as an answer. 429/5xx are deliberately left out: ``osint_http``
-# retries them and then rejects, which this module treats as "unknown".
-CHECK_OK = (200, 201, 202, 203, 204, 206, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 405, 406, 410, 418, 451)
+# Statuses we are willing to inspect as an answer. 429 is included so it can be classified as
+# *blocked* (a 5xx stays out: ``osint_http`` retries it then rejects, which this module treats as
+# "unknown").
+CHECK_OK = (200, 201, 202, 203, 204, 206, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 405, 406, 410, 418, 429, 451)
+
+# Body markers that mean the site is presenting a bot/anti-automation challenge rather than answering
+# whether the account exists. Matched case-insensitively against the response body.
+BLOCK_MARKERS = (
+    "cf-chl",
+    "just a moment",
+    "attention required",
+    "captcha",
+    "cloudflare",
+    "verify you are human",
+    "checking your browser",
+    "enable javascript",
+    "access denied",
+)
 
 # Only these explicit ports are accepted on a uri_check; any other port is rejected, so an entry
 # cannot point at a service on a non-standard port.
@@ -294,27 +316,62 @@ def is_hit(status: int, body: str, site: Dict[str, Any]) -> bool:
     return True
 
 
-async def check_site(site: Dict[str, Any], account: str, semaphore: asyncio.Semaphore) -> Tuple[str, Dict[str, Any], str]:
-    """One site check: returns ``("hit"|"miss"|"unknown", site, url)``. 429/5xx/timeout are unknown.
+def is_blocked(status: int, body: str) -> bool:
+    """True when the site refused to answer: a 403/429 or a bot-challenge body.
 
-    The GET does not follow redirects, and a 3xx is reported as *unknown* unless it is the site's own
-    ``e_code`` (some WhatsMyName entries use a 3xx as their "exists" code). A redirect we did not
-    follow is not evidence the account exists or that it does not."""
+    Distinct from *unknown* (a 5xx/timeout, where the site is simply down) and from *not found* (a
+    clean 404). A blocked site is counted in the summary, never reported as "no account".
+    """
+    if status in (403, 429):
+        return True
+    low = (body or "").lower()
+    return any(marker in low for marker in BLOCK_MARKERS)
+
+
+def control_account(site_name: Any, target: Any) -> str:
+    """The invented account name for the negative control: ``zq`` + 14 hex chars of a hash of
+    site+target. Deterministic, so re-runs request the same control name and tests can assert it."""
+    digest = hashlib.sha256(f"{site_name}|{target}".encode("utf-8")).hexdigest()
+    return "zq" + digest[:14]
+
+
+async def check_site(site: Dict[str, Any], account: str, semaphore: asyncio.Semaphore) -> Tuple[str, Dict[str, Any], str]:
+    """One site check: returns ``("hit"|"miss"|"blocked"|"unknown"|"uncertain-control-hit", site, url)``.
+
+    403/429 or a bot-challenge body is *blocked*; a 5xx/timeout is *unknown* (the GET does not follow
+    redirects, and a 3xx is *unknown* unless it is the site's own ``e_code``). A hit is re-requested
+    with the negative control account; if the control also hits, the result is dropped and reported as
+    *uncertain-control-hit*."""
     url = substitute(site.get("uri_check") or "", account)
     try:
         async with semaphore:
             r = await oh.get(url, timeout=SITE_TIMEOUT, ok=CHECK_OK, retries=0, follow_redirects=False)
     except (oh.SourceError, httpx.InvalidURL, httpx.HTTPError):
-        # 429/5xx/timeout (SourceError), a template the client refuses to parse (InvalidURL, which in
+        # A 5xx/timeout (SourceError), a template the client refuses to parse (InvalidURL, which in
         # httpx is not a subclass of HTTPError), or any other httpx error that escaped the helper are
         # all "unknown": one bad site must not fail the run for every username.
         return ("unknown", site, url)
     body = r.text
     status = r.status_code
+    if is_blocked(status, body):
+        return ("blocked", site, url)
     e_code = _int(site.get("e_code"))
     if 300 <= status < 400 and status != e_code:
         return ("unknown", site, url)
-    return ("hit" if is_hit(status, body, site) else "miss", site, url)
+    if not is_hit(status, body, site):
+        return ("miss", site, url)
+    # Negative control: request the same site with an invented account. If that also "exists", the
+    # site is unreliable and the hit is dropped rather than recorded as a real account.
+    ctrl = control_account(site.get("name"), account)
+    ctrl_url = substitute(site.get("uri_check") or "", ctrl)
+    try:
+        async with semaphore:
+            c = await oh.get(ctrl_url, timeout=SITE_TIMEOUT, ok=CHECK_OK, retries=0, follow_redirects=False)
+    except (oh.SourceError, httpx.InvalidURL, httpx.HTTPError):
+        return ("hit", site, url)  # control unknown/blocked: cannot disprove the hit, keep it
+    if is_hit(c.status_code, c.text, site):
+        return ("uncertain-control-hit", site, url)
+    return ("hit", site, url)
 
 
 @flowsint_enricher
@@ -385,14 +442,24 @@ class UsernameToWmnSites(ActiveEnricher):
         results = await asyncio.gather(*(check_site(s, u, semaphore) for s in sites))
         hits: List[Dict[str, Any]] = []
         unknown = 0
+        blocked = 0
+        uncertain = 0
         for status, site, url in results:
             if status == "hit":
                 hits.append({"site": site, "url": url, "username": u})
             elif status == "unknown":
                 unknown += 1
+            elif status == "blocked":
+                blocked += 1
+            elif status == "uncertain-control-hit":
+                uncertain += 1
         if unknown:
-            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {unknown} site(s) answered unknown for {u} (rate-limited, failed, or a redirect we did not follow); those are not counted as 'no account'."})
-        return {"hits": hits, "unknown": unknown}
+            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {unknown} site(s) answered unknown for {u} (server error, timeout, or a redirect we did not follow); those are not counted as 'no account'."})
+        if blocked:
+            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {blocked} site(s) blocked {u} (403/429 or a bot-challenge); those are not counted as 'no account'."})
+        if uncertain:
+            Logger.warn(self.sketch_id, {"message": f"[{self.SOURCE}] {uncertain} hit(s) for {u} were dropped as uncertain-control-hit (the invented control account also 'exists', so the site is unreliable)."})
+        return {"hits": hits, "unknown": unknown, "blocked": blocked, "uncertain": uncertain}
 
     def build(self, item, data: Dict[str, Any]) -> List[SocialAccount]:
         out: List[SocialAccount] = []

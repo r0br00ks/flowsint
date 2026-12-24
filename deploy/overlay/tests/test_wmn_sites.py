@@ -14,7 +14,9 @@ from flowsint_enrichers.social.to_wmn_sites import (
     UsernameToWmnSites,
     _cache_files,
     check_site,
+    control_account,
     is_adult,
+    is_blocked,
     is_hit,
     load_sites,
     parse_sites,
@@ -202,18 +204,19 @@ def _seed(monkeypatch, tmp_path, n_sites: int) -> None:
 
 def test_max_sites_caps_the_number_of_checks(make_enricher, monkeypatch, tmp_path) -> None:
     _seed(monkeypatch, tmp_path, 20)
-    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp())
+    # real account hits (200, no e_string); the negative-control account ("zq...") misses (404)
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(status_code=404) if "zq" in url else FakeResp())
 
     out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes", "max_sites": "5"}), [Username(value="octocat")])
 
-    assert len(calls) == 5  # only 5 sites checked, the list itself came from cache
+    assert len(calls) == 10  # 5 sites checked + 5 negative controls, the list itself came from cache
     assert len(out) == 5
 
 
 def test_hit_emits_stable_label_and_confidence(make_enricher, monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
     write_cache(json.dumps({"sites": [{"name": "Twitter", "uri_check": "https://twitter.com/{account}", "e_code": 200, "e_string": "hello", "valid": True}]}))
-    _stub_get(monkeypatch, lambda url, kw: FakeResp(text="hello profile"))
+    _stub_get(monkeypatch, lambda url, kw: FakeResp(text="hello profile") if "zq" not in url else FakeResp(status_code=404))
 
     out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="OctoCat")])
 
@@ -359,7 +362,7 @@ def test_unsafe_entries_are_dropped_not_raised(make_enricher, monkeypatch, tmp_p
         {"name": "Safe", "uri_check": "https://safe.example/{account}", "e_code": 200, "e_string": "yes", "valid": True},
         {"name": "Meta", "uri_check": "http://169.254.169.254/{account}", "e_code": 200, "e_string": "ami", "valid": True},
     ]}))
-    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(text="yes"))
+    calls = _stub_get(monkeypatch, lambda url, kw: FakeResp(text="yes") if "zq" not in url else FakeResp(status_code=404))
 
     out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
 
@@ -391,7 +394,7 @@ def test_3xx_matching_e_code_is_processed(monkeypatch) -> None:
     site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 302, "e_string": "ok"}
 
     async def _get(url, **kw):
-        return FakeResp(status_code=302, text="ok present")
+        return FakeResp(status_code=404) if "zq" in url else FakeResp(status_code=302, text="ok present")
 
     monkeypatch.setattr(oh, "get", _get)
 
@@ -432,6 +435,8 @@ def test_one_bad_template_does_not_fail_the_run(make_enricher, monkeypatch, tmp_
     ]}))
 
     async def _get(url, **kw):
+        if "zq" in url:
+            return FakeResp(status_code=404)  # negative control misses
         if "good.example" in url:
             return FakeResp(text="yes")
         raise httpx.InvalidURL("bad")
@@ -440,7 +445,7 @@ def test_one_bad_template_does_not_fail_the_run(make_enricher, monkeypatch, tmp_
 
     out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
 
-    # the bad template produced "unknown", not a failure; the good hit survives
+    # the bad template produced "unknown", not a failure; the good hit survives its negative control
     assert [o.platform for o in out] == ["Good"]
 
 
@@ -487,3 +492,108 @@ def test_deeply_nested_cache_is_refetched(monkeypatch, tmp_path) -> None:
 
     assert [s["name"] for s in sites] == ["New"]
     assert len(calls) == 1
+
+
+# ---- blocked vs not-found vs unknown --------------------------------------
+def test_is_blocked_markers() -> None:
+    assert is_blocked(403, "") is True
+    assert is_blocked(429, "") is True
+    assert is_blocked(200, "Just a moment...") is True
+    assert is_blocked(200, "cf-chl-abc") is True
+    assert is_blocked(200, "Attention Required") is True
+    assert is_blocked(200, "normal page") is False
+    assert is_blocked(404, "") is False
+    assert is_blocked(500, "") is False
+
+
+def test_403_status_is_blocked(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+
+    async def _get(url, **kw):
+        return FakeResp(status_code=403, text="forbidden")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "blocked"
+
+
+def test_429_status_is_blocked(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+
+    async def _get(url, **kw):
+        return FakeResp(status_code=429, text="rate limited")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "blocked"
+
+
+def test_challenge_body_is_blocked(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200, "e_string": "ok"}
+
+    async def _get(url, **kw):
+        return FakeResp(status_code=200, text="Just a moment... cf-chl challenge")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "blocked"
+
+
+def test_404_is_miss_not_blocked(monkeypatch) -> None:
+    site = {"name": "X", "uri_check": "https://x.example/{account}", "e_code": 200}
+
+    async def _get(url, **kw):
+        return FakeResp(status_code=404, text="not found")
+
+    monkeypatch.setattr(oh, "get", _get)
+
+    status, _, _ = asyncio.run(check_site(site, "octocat", asyncio.Semaphore(1)))
+    assert status == "miss"
+
+
+def test_blocked_site_is_counted_not_no_account(make_enricher, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(json.dumps({"sites": [{"name": "Cloudflare", "uri_check": "https://cf.example/{account}", "e_code": 200, "e_string": "hello", "valid": True}]}))
+    _stub_get(monkeypatch, lambda url, kw: FakeResp(status_code=403, text="forbidden"))
+
+    out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
+
+    assert out == []  # blocked: no account claimed
+    from flowsint_core.core.logger import Logger
+    assert any("blocked" in str(m) for lvl, _, m in Logger.calls if lvl == "warn")
+
+
+# ---- negative control ------------------------------------------------------
+def test_control_account_is_deterministic() -> None:
+    a = control_account("Twitter", "octocat")
+    assert a == control_account("Twitter", "octocat")
+    assert a.startswith("zq") and len(a) == 16
+    assert control_account("Twitter", "octocat") != control_account("Twitter", "other")
+    assert control_account("A", "octocat") != control_account("B", "octocat")
+
+
+def test_control_hit_drops_the_site(make_enricher, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(json.dumps({"sites": [{"name": "Twitter", "uri_check": "https://twitter.com/{account}", "e_code": 200, "e_string": "hello", "valid": True}]}))
+    # uniform response: the invented control account also "exists", so the site is unreliable
+    _stub_get(monkeypatch, lambda url, kw: FakeResp(text="hello profile"))
+
+    out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
+
+    assert out == []
+    from flowsint_core.core.logger import Logger
+    assert any("uncertain-control-hit" in str(m) for lvl, _, m in Logger.calls if lvl == "warn")
+
+
+def test_control_miss_keeps_the_hit(make_enricher, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("WMN_CACHE_DIR", str(tmp_path))
+    write_cache(json.dumps({"sites": [{"name": "Twitter", "uri_check": "https://twitter.com/{account}", "e_code": 200, "e_string": "hello", "valid": True}]}))
+    _stub_get(monkeypatch, lambda url, kw: FakeResp(text="hello profile") if "zq" not in url else FakeResp(status_code=404))
+
+    out = _run(make_enricher(UsernameToWmnSites, {"authorized": "yes"}), [Username(value="octocat")])
+
+    assert len(out) == 1
+    assert out[0].nodeLabel == "twitter:octocat"
