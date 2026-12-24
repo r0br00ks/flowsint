@@ -21,6 +21,7 @@ from flowsint_enrichers import osint_http as oh
 REAL_GET = oh.get
 REAL_POST = oh.post
 REAL_GET_JSON = oh.get_json
+REAL_POST_JSON = oh.post_json
 
 
 class _Response:
@@ -195,7 +196,13 @@ def install(monkeypatch, *script):
 
 
 @pytest.fixture
-def sleeps(monkeypatch):
+def sleeps(monkeypatch, no_network):
+    """Record rate-limiter sleeps and restore the real HTTP helpers the autouse no_network fixture
+    blocks, so these tests exercise the real get/get_json against a fake AsyncClient (no network)."""
+    monkeypatch.setattr(oh, "get", REAL_GET)
+    monkeypatch.setattr(oh, "post", REAL_POST)
+    monkeypatch.setattr(oh, "get_json", REAL_GET_JSON)
+    monkeypatch.setattr(oh, "post_json", REAL_POST_JSON)
     recorded = []
 
     async def fake_sleep(seconds):

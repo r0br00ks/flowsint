@@ -68,6 +68,47 @@ def test_unquote_txt_joins_quoted_chunks():
     assert doh.unquote_txt('"single-chunk"') == "single-chunk"
 
 
+def test_query_status_returns_the_status_and_records(monkeypatch):
+    calls = install(
+        monkeypatch,
+        {"Status": 3, "Answer": [{"name": "example.com.", "type": 1, "TTL": 300, "data": "93.184.216.34"}]},
+    )
+
+    status, records = asyncio.run(doh.query_status("example.com", "A"))
+
+    assert status == 3  # NXDOMAIN
+    assert records == [{"name": "example.com", "type": "A", "ttl": 300, "data": "93.184.216.34"}]
+    assert calls[0]["params"] == {"name": "example.com", "type": "A"}
+
+
+def test_query_status_defaults_a_missing_status_to_noerror(monkeypatch):
+    install(monkeypatch, {"Answer": []})
+
+    status, records = asyncio.run(doh.query_status("example.com", "A"))
+
+    assert status == 0  # NOERROR when the JSON carries no Status
+    assert records == []
+
+
+def test_query_status_surfaces_servfail(monkeypatch):
+    install(monkeypatch, {"Status": 2, "Answer": []})
+
+    status, records = asyncio.run(doh.query_status("example.com", "A"))
+
+    assert status == 2  # SERVFAIL: an empty Answer that is NOT a dangling-CNAME signal
+    assert records == []
+
+
+def test_query_keeps_its_return_shape(monkeypatch):
+    # Backward-compatible: query still returns (records, authenticated-data flag), no Status.
+    install(monkeypatch, {"Status": 3, "AD": True, "Answer": [{"name": "example.com.", "type": 1, "TTL": 300, "data": "93.184.216.34"}]})
+
+    records, authenticated = asyncio.run(doh.query("example.com", "A"))
+
+    assert authenticated is True
+    assert records == [{"name": "example.com", "type": "A", "ttl": 300, "data": "93.184.216.34"}]
+
+
 def test_type_names_cover_the_records_this_overlay_uses():
     assert doh.TYPE_NAMES[48] == "DNSKEY"
     assert doh.TYPE_NAMES[257] == "CAA"

@@ -6,6 +6,7 @@ latitude/longitude and a ``connection`` block (asn, isp, org, domain). The mappe
 this is an enrichment of the input, not a new entity.
 """
 
+import ipaddress
 from typing import Any, Dict, List, Optional
 
 from flowsint_enrichers import osint_http as oh
@@ -75,8 +76,13 @@ class IpToGeoIpwhois(FetchEnricher):
         return item.address
 
     async def fetch(self, item) -> Dict[str, Any]:
+        address = item.address
+        try:
+            ipaddress.ip_address(address)  # validate before embedding it in the path
+        except ValueError:
+            raise oh.SourceError(f"not an IP address: {address!r}")
         await LIMIT.wait()
-        data = await oh.get_json(API, params={"ip": item.address}, timeout=30.0)
+        data = await oh.get_json(f"{API}{address}", timeout=30.0)
         if not isinstance(data, dict):
             raise oh.SourceError("ipwho.is answered something that is not a JSON object")
         return data

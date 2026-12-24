@@ -124,9 +124,14 @@ def _reset_loggers() -> None:
     SilentLogger.calls.clear()
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> List[float]:
-    """Fails any test that reaches the network, and records the sleeps the rate limiters ask for."""
+    """Fails any test that reaches the network, and records the sleeps the rate limiters ask for.
+
+    Autouse: every test is blocked from the real network by default. A test that needs to exercise
+    the real helpers (against a stubbed transport) restores them explicitly, after this fixture has
+    run, so the block only ever protects tests that forget to stub.
+    """
     slept: List[float] = []
 
     def _blocked(name: str):

@@ -51,7 +51,10 @@ class DomainToTakeoverCandidates(FetchEnricher):
         cur = host.lower()
         while cur and cur not in seen:
             seen.add(cur)
-            recs, _ = await dns_doh.query(cur, "CNAME")
+            try:
+                recs, _ = await dns_doh.query(cur, "CNAME")
+            except Exception:
+                break  # a resolver timeout/transport error ends the chain; nothing further to follow
             targets = [r["data"].strip().rstrip(".").lower() for r in recs if r["type"] == "CNAME"]
             if not targets:
                 break
@@ -66,8 +69,11 @@ class DomainToTakeoverCandidates(FetchEnricher):
             service = takeover_fingerprints.match(target)
             if not service:
                 continue
-            a_records, _ = await dns_doh.query(target, "A")
-            if a_records:  # the service still resolves -> not dangling
+            try:
+                status, _a_records = await dns_doh.query_status(target, "A")
+            except Exception:
+                continue  # a resolver timeout/transport error is not a takeover signal
+            if status != 3:  # only NXDOMAIN marks the service as gone; NOERROR/SERVFAIL/NODATA do not
                 continue
             findings.append({"host": host, "target": target, "service": service})
         return {"findings": findings}

@@ -81,8 +81,8 @@ def test_an_ip_is_queried_and_enriched(make_enricher, monkeypatch) -> None:
 
     ips = _run(make_enricher(IpToGeoIpwhois, {}), [Ip(address="8.8.8.8")])
 
-    assert calls[0]["url"] == "https://ipwho.is/"
-    assert calls[0]["params"] == {"ip": "8.8.8.8"}
+    assert calls[0]["url"] == "https://ipwho.is/8.8.8.8"  # the documented path form, not ?ip=
+    assert "params" not in calls[0]
     assert len(ips) == 1
     assert ips[0].country == "United States"
     assert ips[0].city == "Mountain View"
