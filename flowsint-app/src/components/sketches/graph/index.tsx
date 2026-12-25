@@ -232,8 +232,18 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
   }, [])
 
   const graphData = useMemo(() => {
-    return transformGraphData({ nodes, edges, nodeColors })
-  }, [nodes, edges, nodeColors])
+    return transformGraphData({ nodes, edges, nodeColors, pinPositions: !livePhysics })
+  }, [nodes, edges, nodeColors, livePhysics])
+
+  // Reheat d3-force simulation whenever new nodes stream in during live physics mode
+  const prevNodeCountRef = useRef(0)
+  useEffect(() => {
+    if (livePhysics && nodes.length !== prevNodeCountRef.current) {
+      prevNodeCountRef.current = nodes.length
+      const g = graphRef.current as unknown as { d3ReheatSimulation?: () => void } | undefined
+      g?.d3ReheatSimulation?.()
+    }
+  }, [livePhysics, nodes.length])
 
   const { isRegeneratingLayout, regenerateLayout } = useGraphLayout({
     forceSettings,

@@ -606,14 +606,14 @@ const renderDotNode = (params: NodeRenderParams) => {
   if (!rc.hasAnyHighlight || isHighlighted) {
     if (isHighSeverityAlert(node)) {
       ctx.save()
-      drawNodePath(ctx, node.x, node.y, size * 1.75, shape)
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.24)'
+      drawNodePath(ctx, node.x, node.y, size * 1.9, shape)
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.28)'
       ctx.fill()
       ctx.restore()
     } else if (bubbleMode) {
       ctx.save()
-      drawNodePath(ctx, node.x, node.y, size * 1.45, shape)
-      ctx.globalAlpha = isHighlighted ? 0.28 : 0.15
+      drawNodePath(ctx, node.x, node.y, size * 1.55, shape)
+      ctx.globalAlpha = isHighlighted ? 0.34 : 0.2
       ctx.fillStyle = nodeColor
       ctx.fill()
       ctx.restore()
@@ -663,7 +663,7 @@ const renderDotNode = (params: NodeRenderParams) => {
 export const renderNode = (params: NodeRenderParams) => {
   if (!isInViewport(params.node.x, params.node.y, params.ctx)) return
 
-  const isDotStyle = params.forceSettings?.dotStyle?.value ?? true
+  const isDotStyle = params.bubbleMode || (params.forceSettings?.dotStyle?.value ?? true)
   if (isDotStyle) {
     renderDotNode(params)
   } else {

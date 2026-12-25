@@ -7,12 +7,14 @@ interface TransformGraphDataParams {
   nodes: GraphNode[]
   edges: GraphEdge[]
   nodeColors: Record<ItemType, string>
+  pinPositions?: boolean
 }
 
 export const transformGraphData = ({
   nodes,
   edges,
-  nodeColors
+  nodeColors,
+  pinPositions = true
 }: TransformGraphDataParams): GraphData => {
   const transformedNodes = nodes.map((node) => {
     const type = node.nodeType as ItemType
@@ -28,7 +30,7 @@ export const transformGraphData = ({
       links: [] as any[]
     } as any
 
-    if (node.x !== undefined && node.y !== undefined) {
+    if (pinPositions && node.x !== undefined && node.y !== undefined) {
       transformed.fx = node.x
       transformed.fy = node.y
     }
