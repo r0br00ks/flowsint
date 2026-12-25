@@ -43,6 +43,7 @@ describe('detectQuickTarget', () => {
     expect(getMachineForNodeType('organization')).toBe('organization_to_domains_crtsh_org')
     expect(getMachineForNodeType('technology')).toBe('technology_to_cves_hexbrain')
     expect(getMachineForNodeType('cve')).toBe('cve_to_epss_kev')
+    expect(getMachineForNodeType('finding')).toBe('finding_to_entities')
     expect(getMachineForNodeType('unknown_type')).toBeNull()
   })
 })

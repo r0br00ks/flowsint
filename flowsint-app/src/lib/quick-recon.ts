@@ -72,7 +72,7 @@ const MACHINE_BY_TYPE: Record<string, string> = {
   asn: 'asn_to_prefixes_ripestat',
   technology: 'technology_to_cves_hexbrain',
   cve: 'cve_to_epss_kev',
-  finding: 'entities_in_properties',
+  finding: 'finding_to_entities',
   whois: 'entities_in_properties',
   dnsrecord: 'entities_in_properties',
   openport: 'entities_in_properties',
