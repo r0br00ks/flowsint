@@ -23,6 +23,43 @@ const FLAG_COLORS: Record<string, { stroke: string; fill: string }> = {
   yellow: { stroke: '#facc15', fill: '#fef08a' }
 }
 
+const FINDING_SEVERITY_COLORS: Record<string, string> = {
+  critical: '#dc2626',
+  high: '#ef4444',
+  medium: '#f97316',
+  low: '#eab308',
+  info: '#71717a'
+}
+
+const getDisplayLabel = (node: GraphNode): string => {
+  if (node.nodeType === 'finding') {
+    const title = node.nodeProperties?.title
+    if (typeof title === 'string' && title.trim()) {
+      return title.trim()
+    }
+  }
+  return node.nodeLabel || node.id
+}
+
+const getEffectiveNodeColor = (node: GraphNode): string | null | undefined => {
+  if (node.nodeType === 'finding') {
+    const sev = String(node.nodeProperties?.severity || '').toLowerCase()
+    if (sev && FINDING_SEVERITY_COLORS[sev]) {
+      return FINDING_SEVERITY_COLORS[sev]
+    }
+  }
+  return node.nodeColor
+}
+
+const isHighSeverityAlert = (node: GraphNode): boolean => {
+  if (node.nodeType === 'cve') return true
+  if (node.nodeType === 'finding') {
+    const sev = String(node.nodeProperties?.severity || '').toLowerCase()
+    return sev === 'critical' || sev === 'high'
+  }
+  return false
+}
+
 // --- Shape path helpers ---
 
 const drawCirclePath = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number) => {
@@ -224,7 +261,7 @@ const drawNodeLabel = (
   forceSettings: GraphForceSettings,
   rc: RenderContext
 ) => {
-  const label = truncateText(node.nodeLabel || node.id, 58)
+  const label = truncateText(getDisplayLabel(node), 58)
   if (!label) return
 
   const baseFontSize = Math.max(
@@ -325,7 +362,7 @@ const getCardDimensions = (
   forceSettings: GraphForceSettings
 ) => {
   const s = getCardScale(node, forceSettings)
-  const label = truncateText(node.nodeLabel || node.id, 40)
+  const label = truncateText(getDisplayLabel(node), 40)
   const typeText = node.nodeType || ''
 
   const labelFontSize = CARD_BASE.labelFontSize * s
@@ -389,11 +426,12 @@ const renderCardNode = (params: NodeRenderParams) => {
   const isHighlighted = highlightNodes.has(node.id) || isSelected(node.id) || isCurrent(node.id)
   const isHovered = hoverNode === node.id || isCurrent(node.id)
 
+  const baseColor = getEffectiveNodeColor(node)
   const nodeColor = rc.hasAnyHighlight
     ? isHighlighted
-      ? node.nodeColor
-      : getDimmedColor(rc, node.nodeColor!)
-    : node.nodeColor
+      ? baseColor
+      : getDimmedColor(rc, baseColor!)
+    : baseColor
 
   const isOutlined = forceSettings.nodeOutlined?.value ?? false
   const {
@@ -552,11 +590,21 @@ const renderDotNode = (params: NodeRenderParams) => {
     ctx.fill()
   }
 
+  const baseColor = getEffectiveNodeColor(node)!
   const nodeColor = rc.hasAnyHighlight
     ? isHighlighted
-      ? node.nodeColor!
-      : getDimmedColor(rc, node.nodeColor!)
-    : node.nodeColor!
+      ? baseColor
+      : getDimmedColor(rc, baseColor)
+    : baseColor
+
+  // Soft outer glow halo for High/Critical findings & CVEs so real risks stand out
+  if (isHighSeverityAlert(node) && (!rc.hasAnyHighlight || isHighlighted)) {
+    ctx.save()
+    drawNodePath(ctx, node.x, node.y, size * 1.65, shape)
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.20)'
+    ctx.fill()
+    ctx.restore()
+  }
 
   const isOutlined = forceSettings.nodeOutlined?.value ?? false
 

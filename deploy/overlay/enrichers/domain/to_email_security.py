@@ -8,6 +8,22 @@ from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.domain import Domain
 from flowsint_types.finding import Finding
 
+# Common multi-part public suffixes so we don't misclassify apex domains like example.co.uk as subdomains.
+_TWO_PART_TLDS = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp", "ne.jp",
+    "or.jp", "com.br", "net.br", "org.br", "co.in", "net.in", "org.in", "co.za", "com.mx", "com.sg",
+    "com.hk", "com.tw", "co.kr", "com.tr", "com.ar", "com.co", "com.pe", "com.cn", "com.my",
+}
+
+
+def _is_subdomain(domain: str) -> bool:
+    parts = domain.lower().strip(".").split(".")
+    if len(parts) <= 2:
+        return False
+    if len(parts) == 3 and ".".join(parts[-2:]) in _TWO_PART_TLDS:
+        return False
+    return True
+
 
 def _txt(records: List[Dict[str, Any]]) -> List[str]:
     return [dns_doh.unquote_txt(r["data"]) for r in records if r["type"] == "TXT"]
@@ -53,9 +69,16 @@ class DomainToEmailSecurity(FetchEnricher):
         }
 
     def build(self, item, data: Dict[str, Any]) -> List[Finding]:
-        d = item.domain
+        d = item.domain.lower()
         today = date.today().isoformat()
+        is_sub = _is_subdomain(d)
+        # Subdomains without their own MX records inherit DMARC/CAA/DNSSEC from the apex;
+        # flagging them creates hundreds of noise findings on large graphs.
+        if is_sub and not data["has_mx"]:
+            return []
+
         out: List[Finding] = []
+        passing: List[str] = []
 
         def add(check: str, severity: str, title: str, detail: Optional[str] = None) -> None:
             out.append(
@@ -64,7 +87,7 @@ class DomainToEmailSecurity(FetchEnricher):
                     title=title,
                     severity=severity,
                     status="Open" if severity != "Info" else "Info",
-                    component=detail,
+                    component=detail or d,
                     date=today,
                     source="DNS check",
                 )
@@ -85,13 +108,14 @@ class DomainToEmailSecurity(FetchEnricher):
             elif q == "~":
                 add("spf-softfail", "Low", f"{d}: SPF ends in ~all (soft fail); -all rejects spoofed mail", spf[0])
             elif q == "-":
-                add("spf-ok", "Info", f"{d}: SPF ends in -all", spf[0])
+                passing.append("SPF -all")
             if len(re.findall(r"\b(?:include|a|mx|ptr|exists|redirect)[:=]", spf[0])) > 10:
                 add("spf-lookups", "Low", f"{d}: SPF may exceed the 10 DNS lookup limit", spf[0])
 
         dm = data["dmarc"]
         if not dm:
-            add("dmarc-missing", "Medium" if data["has_mx"] else "Low", f"{d}: no DMARC record")
+            if not is_sub:
+                add("dmarc-missing", "Medium" if data["has_mx"] else "Low", f"{d}: no DMARC record")
         else:
             tags = dict(
                 (k.strip().lower(), v.strip()) for k, _, v in (p.partition("=") for p in dm[0].split(";")) if k.strip()
@@ -99,19 +123,23 @@ class DomainToEmailSecurity(FetchEnricher):
             pol = tags.get("p", "").lower()
             if pol == "none":
                 add("dmarc-none", "Medium", f"{d}: DMARC policy is none (monitoring only, spoofed mail still delivered)", dm[0])
-            elif pol == "quarantine":
-                add("dmarc-quarantine", "Info", f"{d}: DMARC policy is quarantine", dm[0])
-            elif pol == "reject":
-                add("dmarc-reject", "Info", f"{d}: DMARC policy is reject", dm[0])
+            elif pol in ("quarantine", "reject"):
+                passing.append(f"DMARC p={pol}")
             if pol in ("quarantine", "reject") and tags.get("pct", "100") != "100":
                 add("dmarc-pct", "Low", f"{d}: DMARC applies to only {tags['pct']}% of mail", dm[0])
             if "rua" not in tags:
                 add("dmarc-no-rua", "Low", f"{d}: DMARC has no aggregate report address (rua)", dm[0])
 
-        if not data["caa"]:
-            add("caa-missing", "Low", f"{d}: no CAA record, so any certificate authority may issue certificates")
-        if not data["dnssec"]:
-            add("dnssec-off", "Info", f"{d}: DNSSEC is not validating")
+        if not is_sub:
+            if not data["caa"]:
+                add("caa-missing", "Low", f"{d}: no CAA record, so any certificate authority may issue certificates")
+            if not data["dnssec"]:
+                add("dnssec-off", "Info", f"{d}: DNSSEC is not validating")
+            else:
+                passing.append("DNSSEC valid")
+
+        if passing:
+            self.log_graph_message(f"{d} DNS posture OK: {', '.join(passing)}")
         return out
 
 

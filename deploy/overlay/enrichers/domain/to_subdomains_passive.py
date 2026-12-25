@@ -1,10 +1,11 @@
 import html
 import re
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from flowsint_core.core.logger import Logger
 from flowsint_core.utils import is_valid_domain
 from flowsint_enrichers import osint_http as oh
+from flowsint_enrichers.machine_base import sub_score
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.domain import Domain
@@ -12,6 +13,7 @@ from flowsint_types.domain import Domain
 # RapidDNS's subdomain page can list thousands of rows; keep the parse bounded and defensive.
 RAPIDDNS_MAX_ROWS = 2000
 RAPIDDNS_MAX_NAMES = 1000
+DEFAULT_MAX_SUBDOMAINS = 80
 
 _TAG = re.compile(r"<[^>]+>")
 
@@ -40,6 +42,18 @@ class DomainToSubdomainsPassive(FetchEnricher):
     @classmethod
     def key(cls) -> str:
         return "domain"
+
+    @classmethod
+    def get_params_schema(cls) -> List[Dict[str, Any]]:
+        return [
+            {
+                "name": "max_results",
+                "type": "string",
+                "description": "Keep the top N highest-value subdomains (ranked by security relevance). Set 0 for unlimited.",
+                "required": False,
+                "default": str(DEFAULT_MAX_SUBDOMAINS),
+            }
+        ]
 
     def label_of(self, item) -> str:
         return item.domain
@@ -110,7 +124,18 @@ class DomainToSubdomainsPassive(FetchEnricher):
         return found
 
     def build(self, item, data: Dict[str, List[str]]) -> List[Domain]:
-        return [Domain(domain=n) for n in sorted(data)]
+        names = sorted(data)
+        try:
+            limit = int(float(self.params.get("max_results") or DEFAULT_MAX_SUBDOMAINS))
+        except (TypeError, ValueError):
+            limit = DEFAULT_MAX_SUBDOMAINS
+        if limit > 0 and len(names) > limit:
+            total = len(names)
+            names = sorted(names, key=lambda n: (-sub_score(n), n))[:limit]
+            self.log_graph_message(
+                f"{item.domain}: {total} passive subdomains found; keeping top {limit} by security relevance (set max_results=0 for all)."
+            )
+        return [Domain(domain=n) for n in names]
 
 
 InputType = DomainToSubdomainsPassive.InputType
