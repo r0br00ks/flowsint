@@ -291,7 +291,7 @@ services:
       - /bin/sh
       - -c
       - |
-        awk '{print} /^ *default 0;/ {printf "        \"~*^%s(:[0-9]+)?$$\" 1;\n", ENVIRON["FLOWSINT_ALLOWED_HOST_RE"]}' /etc/nginx/nginx.conf > /tmp/nginx.conf && exec nginx -g 'daemon off;' -c /tmp/nginx.conf
+        awk '{print} /^http \{/ {print "    client_max_body_size 15m;"} /^ *default 0;/ {printf "        \"~*^%s(:[0-9]+)?$$\" 1;\n", ENVIRON["FLOWSINT_ALLOWED_HOST_RE"]}' /etc/nginx/nginx.conf > /tmp/nginx.conf && exec nginx -g 'daemon off;' -c /tmp/nginx.conf
     depends_on:
       api:
         condition: service_healthy
