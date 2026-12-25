@@ -204,7 +204,21 @@ class MachineEnricher(ParamsEnricher):
             if not tasks:
                 break
             stats["levels"] = depth + 1
-            results = await asyncio.gather(*tasks)
+            running = [asyncio.create_task(coro) for coro in tasks]
+
+            async def _watch_stop() -> None:
+                while any(not t.done() for t in running):
+                    if self._stop_requested(started_at):
+                        for t in running:
+                            if not t.done():
+                                t.cancel()
+                        return
+                    await asyncio.sleep(0.5)
+
+            watcher = asyncio.create_task(_watch_stop())
+            raw_results = await asyncio.gather(*running, return_exceptions=True)
+            watcher.cancel()
+            results = [r for r in raw_results if isinstance(r, tuple)]
             stats["steps"] += len(results)
             if self._stop_requested(started_at):
                 stats["stopped"] = True

@@ -24,7 +24,7 @@ import { createRenderContext, RenderContext } from './utils/render-context'
 import { useHighlightState } from './hooks/use-highlight-state'
 import { useComputedHighlights } from './hooks/use-computed-highlights'
 import { useTooltip } from './hooks/use-tooltip'
-import { transformGraphData } from './utils/graph-data-transformer'
+import { transformGraphData, type LiveNodePosition } from './utils/graph-data-transformer'
 import { useGraphLayout } from './hooks/use-graph-layout'
 import { useGraphEvents } from './hooks/use-graph-events'
 import { useGraphInitialization } from './hooks/use-graph-initialization'
@@ -231,18 +231,39 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
     }
   }, [])
 
+  const livePositionsRef = useRef<Map<string, LiveNodePosition>>(new Map())
+  const latestGraphDataRef = useRef<{ nodes: GraphNode[] } | null>(null)
+
   const graphData = useMemo(() => {
-    return transformGraphData({ nodes, edges, nodeColors, pinPositions: !livePhysics })
+    // Capture live positions/velocities of existing nodes before transforming so SSE updates never reset the graph
+    if (latestGraphDataRef.current?.nodes) {
+      const map = livePositionsRef.current
+      for (const n of latestGraphDataRef.current.nodes) {
+        if (typeof n.x === 'number' && typeof n.y === 'number') {
+          const dyn = n as GraphNode & { vx?: number; vy?: number }
+          map.set(n.id, { x: n.x, y: n.y, vx: dyn.vx, vy: dyn.vy })
+        }
+      }
+    }
+    const next = transformGraphData({
+      nodes,
+      edges,
+      nodeColors,
+      pinPositions: !livePhysics,
+      previousPositions: livePositionsRef.current
+    })
+    latestGraphDataRef.current = next
+    return next
   }, [nodes, edges, nodeColors, livePhysics])
 
-  // Reheat d3-force simulation whenever new nodes stream in during live physics mode
+  // Gently wake d3-force only when new nodes arrive (never reset camera or lock screen)
   const prevNodeCountRef = useRef(0)
   useEffect(() => {
-    if (livePhysics && nodes.length !== prevNodeCountRef.current) {
-      prevNodeCountRef.current = nodes.length
+    if (livePhysics && nodes.length > prevNodeCountRef.current) {
       const g = graphRef.current as unknown as { d3ReheatSimulation?: () => void } | undefined
       g?.d3ReheatSimulation?.()
     }
+    prevNodeCountRef.current = nodes.length
   }, [livePhysics, nodes.length])
 
   const { isRegeneratingLayout, regenerateLayout } = useGraphLayout({
