@@ -102,6 +102,7 @@ class DomainToTldVariants(FetchEnricher):
                     severity=sev,
                     component=d,
                     source="DNS",
+                    lookalikes=", ".join(sorted(hits)),
                 )
                 self.create_node(f)
                 self.create_relationship(item, f, "HAS_FINDING")

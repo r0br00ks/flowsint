@@ -1,4 +1,5 @@
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
+import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { Sidebar } from './sidebar'
 import { TopNavbar } from './top-navbar'
 import SecondaryNavigation from './secondary-navigation'
@@ -30,6 +31,17 @@ export default function RootLayout({ children }: LayoutProps) {
   const currentNode = useGraphStore((s) => s.getCurrentNode())
   const currentEdge = useGraphStore((s) => s.getCurrentEdge())
   const { id, type } = useParams({ strict: false })
+  const detailsPanelRef = useRef<ImperativePanelHandle>(null)
+
+  // Auto-expand the Details panel whenever a user selects a node or edge if it was previously collapsed
+  useEffect(() => {
+    if (currentNode || currentEdge) {
+      const panel = detailsPanelRef.current
+      if (panel && panel.isCollapsed()) {
+        panel.expand(28)
+      }
+    }
+  }, [currentNode, currentEdge])
 
   // Set up keyboard shortcut for chat panel
   useKeyboardShortcut({
@@ -83,13 +95,14 @@ export default function RootLayout({ children }: LayoutProps) {
         <>
           <ResizableHandle withHandle />
           <ResizablePanel
+            ref={detailsPanelRef}
             id="details-panel"
             order={4}
-            defaultSize={20}
-            minSize={16}
-            maxSize={40}
+            defaultSize={26}
+            minSize={18}
+            maxSize={45}
             onCollapse={closeDetails}
-            onExpand={() => {}} // No auto-open here
+            onExpand={() => {}}
             collapsible={true}
             collapsedSize={2}
           >

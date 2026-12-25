@@ -71,7 +71,13 @@ const MACHINE_BY_TYPE: Record<string, string> = {
   organization: 'organization_to_domains_crtsh_org',
   asn: 'asn_to_prefixes_ripestat',
   technology: 'technology_to_cves_hexbrain',
-  cve: 'cve_to_epss_kev'
+  cve: 'cve_to_epss_kev',
+  finding: 'entities_in_properties',
+  whois: 'entities_in_properties',
+  dnsrecord: 'entities_in_properties',
+  openport: 'entities_in_properties',
+  breach: 'entities_in_properties',
+  socialaccount: 'entities_in_properties'
 }
 
 export function getMachineForNodeType(nodeType: string | null | undefined): string | null {
