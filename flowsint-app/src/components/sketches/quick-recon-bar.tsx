@@ -116,14 +116,14 @@ export const QuickReconInput = memo(function QuickReconInput({
         e.preventDefault()
         void handleRun()
       }}
-      className="flex items-center gap-1"
+      className="flex items-center gap-1 flex-1 min-w-0 md:flex-initial"
     >
       <select
         value={filter}
         onChange={(e) => setFilter(e.target.value as QuickTargetFilter)}
         disabled={disabled || isSubmitting}
         title="Target type filter (Auto detects org, domain, URL, IP, wallet, email, CVE, ASN, phone)"
-        className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        className="h-8 md:h-7 rounded-md border border-input bg-background px-1.5 text-[11px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring shrink-0"
       >
         {FILTER_OPTIONS.map((opt) => (
           <option key={opt.value} value={opt.value}>
@@ -131,13 +131,13 @@ export const QuickReconInput = memo(function QuickReconInput({
           </option>
         ))}
       </select>
-      <div className="relative flex items-center">
+      <div className="relative flex items-center flex-1 min-w-0 md:flex-initial">
         <Input
           value={value}
           onChange={(e) => setValue(e.target.value)}
           disabled={disabled || isSubmitting}
           placeholder="Paste anything: org, domain, wallet, IP, email..."
-          className="h-7 w-52 md:w-64 text-xs pr-20 shadow-none bg-background"
+          className="h-8 md:h-7 w-full md:w-64 text-xs pr-20 shadow-none bg-background"
         />
         {detected && (
           <span className="pointer-events-none absolute right-2 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
@@ -149,7 +149,7 @@ export const QuickReconInput = memo(function QuickReconInput({
         type="submit"
         size="sm"
         disabled={disabled || isSubmitting || !detected}
-        className="h-7 px-2.5 text-xs gap-1 shadow-none"
+        className="h-8 md:h-7 px-2.5 text-xs gap-1 shadow-none shrink-0"
       >
         {isSubmitting ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -164,7 +164,7 @@ export const QuickReconInput = memo(function QuickReconInput({
         size="sm"
         onClick={() => void handleStop()}
         disabled={disabled || isStopping}
-        className="h-7 px-2 text-xs gap-1 shadow-none text-destructive hover:text-destructive"
+        className="h-8 md:h-7 px-2 text-xs gap-1 shadow-none text-destructive hover:text-destructive shrink-0"
         title="Stop running recon on this sketch"
       >
         {isStopping ? (
@@ -243,7 +243,7 @@ export const QuickTypeFilterPills = memo(function QuickTypeFilterPills() {
   if (counts.length === 0) return null
 
   return (
-    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[70vw] flex items-center gap-1 overflow-x-auto rounded-lg border bg-card/95 backdrop-blur-xs p-1">
+    <div className="absolute bottom-14 left-2 right-2 md:bottom-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-40 md:max-w-[70vw] flex items-center gap-1 overflow-x-auto rounded-lg border bg-card/95 backdrop-blur-xs p-1">
       {!allOn && (
         <Button
           variant="ghost"
@@ -362,7 +362,7 @@ export const QuickNodeSearch = memo(function QuickNodeSearch() {
   if (nodes.length === 0) return null
 
   return (
-    <div className="absolute top-3 left-3 z-40 flex items-center gap-1 rounded-lg border bg-card/95 backdrop-blur-xs px-2 py-1">
+    <div className="absolute top-14 left-2 md:top-3 md:left-3 z-40 flex items-center gap-1 rounded-lg border bg-card/95 backdrop-blur-xs px-2 py-1">
       <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
       <Input
         ref={inputRef}

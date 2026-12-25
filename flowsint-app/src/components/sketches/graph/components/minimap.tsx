@@ -166,7 +166,7 @@ const MinimapCanvas = ({
   return (
     <div
       style={{ width, height }}
-      className="absolute bottom-3 right-3 bg-background/90 backdrop-blur-sm overflow-hidden border border-border rounded-lg"
+      className="hidden md:block absolute bottom-3 right-3 bg-background/90 backdrop-blur-sm overflow-hidden border border-border rounded-lg"
     >
       <canvas ref={canvasRef} width={width} height={height} className="bg-transparent" />
     </div>

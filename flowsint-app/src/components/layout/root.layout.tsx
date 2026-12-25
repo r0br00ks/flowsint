@@ -1,5 +1,6 @@
-import { type ReactNode, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
+import { X } from 'lucide-react'
 import { Sidebar } from './sidebar'
 import { TopNavbar } from './top-navbar'
 import SecondaryNavigation from './secondary-navigation'
@@ -30,8 +31,21 @@ export default function RootLayout({ children }: LayoutProps) {
   const closeDetails = useLayoutStore((s) => s.closeDetails)
   const currentNode = useGraphStore((s) => s.getCurrentNode())
   const currentEdge = useGraphStore((s) => s.getCurrentEdge())
+  const setCurrentNodeId = useGraphStore((s) => s.setCurrentNodeId)
+  const setCurrentEdgeId = useGraphStore((s) => s.setCurrentEdgeId)
   const { id, type } = useParams({ strict: false })
   const detailsPanelRef = useRef<ImperativePanelHandle>(null)
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)')
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches)
+    setIsMobile(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   // Auto-expand the Details panel whenever a user selects a node or edge if it was previously collapsed
   useEffect(() => {
@@ -60,9 +74,9 @@ export default function RootLayout({ children }: LayoutProps) {
     callback: toggleConsole
   })
 
-  // Memoize the details panel section to prevent unnecessary re-renders
+  // Memoize the details panel section to prevent unnecessary re-renders (desktop side-by-side only; mobile uses bottom sheet)
   const detailsPanelSection = useMemo(() => {
-    if (!id || type != 'graph') return null
+    if (!id || type != 'graph' || isMobile) return null
 
     // Priority 1: NotesPanel if isOpenAnalysis is true
     if (isOpenAnalysis) {
@@ -131,7 +145,63 @@ export default function RootLayout({ children }: LayoutProps) {
 
     // No panel should be shown
     return null
-  }, [id, type, currentNode, currentEdge, isOpenAnalysis, closeDetails])
+  }, [id, type, isMobile, currentNode, currentEdge, isOpenAnalysis, closeDetails])
+
+  const mobileDetailsSheet = useMemo(() => {
+    if (!isMobile || !id || type != 'graph') return null
+    if (!isOpenAnalysis && !currentNode && !currentEdge) return null
+
+    const handleCloseMobile = () => {
+      if (isOpenAnalysis) {
+        toggleAnalysis()
+      } else {
+        setCurrentNodeId(null)
+        setCurrentEdgeId(null)
+      }
+    }
+
+    return (
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-[60] h-[72dvh] bg-card border-t border-border rounded-t-xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-3 py-2 border-b border-border shrink-0">
+          <div className="w-8 h-1 rounded-full bg-muted-foreground/30 mx-auto absolute left-1/2 -translate-x-1/2 top-1.5" />
+          <span className="text-xs font-medium text-muted-foreground truncate">
+            {isOpenAnalysis
+              ? 'Notes'
+              : currentNode
+                ? `${currentNode.nodeLabel} (${currentNode.nodeType})`
+                : 'Relationship Details'}
+          </span>
+          <button
+            type="button"
+            onClick={handleCloseMobile}
+            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground"
+            aria-label="Close panel"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-auto">
+          {isOpenAnalysis ? (
+            <NotesPanel />
+          ) : currentNode ? (
+            <DetailsPanel />
+          ) : (
+            <EdgeDetailsPanel />
+          )}
+        </div>
+      </div>
+    )
+  }, [
+    isMobile,
+    id,
+    type,
+    isOpenAnalysis,
+    currentNode,
+    currentEdge,
+    toggleAnalysis,
+    setCurrentNodeId,
+    setCurrentEdgeId
+  ])
 
   // Memoize the entire layout content to prevent unnecessary re-renders
   const layoutContent = useMemo(
@@ -195,9 +265,18 @@ export default function RootLayout({ children }: LayoutProps) {
             </ResizablePanel>
           </ResizablePanelGroup>
         </div>
+        {mobileDetailsSheet}
       </div>
     ),
-    [isOpenConsole, isOpenPanel, children, detailsPanelSection, closePanel, openPanel]
+    [
+      isOpenConsole,
+      isOpenPanel,
+      children,
+      detailsPanelSection,
+      mobileDetailsSheet,
+      closePanel,
+      openPanel
+    ]
   )
 
   return <ConfirmContextProvider>{layoutContent}</ConfirmContextProvider>

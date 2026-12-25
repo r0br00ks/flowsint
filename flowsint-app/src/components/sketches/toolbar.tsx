@@ -290,9 +290,9 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
         </FloatingBar>
       )}
 
-      {/* Left middle: Selection, Actions & Layout */}
+      {/* Left middle: Selection, Actions & Layout (desktop only — frees phone edge) */}
       {view === 'graph' && (
-        <FloatingBar className="left-3 top-1/2 -translate-y-1/2 flex-col">
+        <FloatingBar className="hidden md:flex left-3 top-1/2 -translate-y-1/2 flex-col">
           <div className="flex flex-col items-center">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -388,11 +388,13 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
         </FloatingBar>
       )}
 
-      <FloatingBar className="top-3 left-1/2 -translate-x-1/2">
-        <ViewToggle view={view} setView={setView} />
-        <Separator orientation="vertical" className="h-5" />
+      <FloatingBar className="top-2 left-2 right-2 md:top-3 md:left-1/2 md:right-auto md:-translate-x-1/2 max-md:justify-between">
+        <div className="hidden md:flex items-center gap-0.5">
+          <ViewToggle view={view} setView={setView} />
+          <Separator orientation="vertical" className="h-5" />
+        </div>
         <QuickReconInput disabled={isLoading} />
-        <Separator orientation="vertical" className="h-5" />
+        <Separator orientation="vertical" className="h-5 hidden md:block" />
         <Filters>
           <ToolbarButton
             disabled={isLoading}
@@ -406,8 +408,8 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
       {view === 'graph' && <QuickNodeSearch />}
       {view === 'graph' && <QuickTypeFilterPills />}
 
-      {/* Top right: Status, Export, Reload */}
-      <FloatingBar className="top-3 right-3">
+      {/* Top right: Status, Export, Reload (moves to bottom-right on mobile so it never overlaps Quick Recon) */}
+      <FloatingBar className="bottom-3 right-3 md:bottom-auto md:top-3 md:right-3">
         <SaveStatusIndicator />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
