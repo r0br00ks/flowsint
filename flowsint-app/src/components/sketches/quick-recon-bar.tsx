@@ -12,8 +12,24 @@ import { useGraphStore } from '@/stores/graph-store'
 import { useGraphControls } from '@/stores/graph-controls-store'
 import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
 import { usePermissions } from '@/hooks/use-can'
-import { detectQuickTarget } from '@/lib/quick-recon'
+import { detectQuickTarget, type QuickTargetFilter } from '@/lib/quick-recon'
+import { buildSubToolParams } from '@/lib/enricher-subtools'
 import type { GraphNode } from '@/types/graph'
+
+const FILTER_OPTIONS: { value: QuickTargetFilter; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'organization', label: 'Org' },
+  { value: 'individual', label: 'Person' },
+  { value: 'domain', label: 'Domain' },
+  { value: 'website', label: 'URL' },
+  { value: 'ip', label: 'IP' },
+  { value: 'cryptowallet', label: 'Wallet' },
+  { value: 'email', label: 'Email' },
+  { value: 'username', label: 'User' },
+  { value: 'phone', label: 'Phone' },
+  { value: 'cve', label: 'CVE' },
+  { value: 'asn', label: 'ASN' }
+]
 
 export const QuickReconInput = memo(function QuickReconInput({
   disabled = false
@@ -28,10 +44,11 @@ export const QuickReconInput = memo(function QuickReconInput({
   const { launchEnricher } = useLaunchEnricher()
 
   const [value, setValue] = useState('')
+  const [filter, setFilter] = useState<QuickTargetFilter>('auto')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isStopping, setIsStopping] = useState(false)
 
-  const detected = useMemo(() => detectQuickTarget(value), [value])
+  const detected = useMemo(() => detectQuickTarget(value, filter), [value, filter])
 
   const handleStop = useCallback(async () => {
     if (!sketchId || isStopping) return
@@ -75,7 +92,11 @@ export const QuickReconInput = memo(function QuickReconInput({
       replaceNode(tempId, created.id, created.nodeProperties)
       setCurrentNodeId(created.id)
       setValue('')
-      await launchEnricher([created.id], detected.machine, sketchId)
+      const subParams = buildSubToolParams(detected.machine)
+      await launchEnricher([created.id], detected.machine, sketchId, {
+        ...subParams,
+        max_depth: detected.depth
+      })
     } catch (err) {
       toast.error(
         `Quick Recon failed: ${err instanceof Error ? err.message : 'Could not start recon'}`
@@ -95,17 +116,30 @@ export const QuickReconInput = memo(function QuickReconInput({
       }}
       className="flex items-center gap-1"
     >
+      <select
+        value={filter}
+        onChange={(e) => setFilter(e.target.value as QuickTargetFilter)}
+        disabled={disabled || isSubmitting}
+        title="Target type filter (Auto detects org, domain, URL, IP, wallet, email, CVE, ASN, phone)"
+        className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+      >
+        {FILTER_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
       <div className="relative flex items-center">
         <Input
           value={value}
           onChange={(e) => setValue(e.target.value)}
           disabled={disabled || isSubmitting}
-          placeholder="Quick recon: domain, URL, IP, email..."
-          className="h-7 w-52 md:w-64 text-xs pr-16 shadow-none bg-background"
+          placeholder="Paste anything: org, domain, wallet, IP, email..."
+          className="h-7 w-52 md:w-64 text-xs pr-20 shadow-none bg-background"
         />
         {detected && (
           <span className="pointer-events-none absolute right-2 text-[10px] font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-            {detected.nodeType}
+            {detected.nodeType} · L{detected.depth}
           </span>
         )}
       </div>

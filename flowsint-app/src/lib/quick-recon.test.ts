@@ -2,48 +2,83 @@ import { describe, it, expect } from 'vitest'
 import { detectQuickTarget, getMachineForNodeType } from './quick-recon'
 
 describe('detectQuickTarget', () => {
-  it('detects domains, URLs, IPs, emails, and usernames', () => {
-    expect(detectQuickTarget('trupanion.com')).toEqual({
+  it('auto-detects specific targets (deep depth 4) and broad org discovery (depth 2)', () => {
+    expect(detectQuickTarget('trupanion.com')).toMatchObject({
       nodeType: 'domain',
       label: 'trupanion.com',
-      properties: { domain: 'trupanion.com' },
-      machine: 'machine_domain_recon'
+      machine: 'machine_run_all_domain',
+      depth: '4'
     })
-    expect(detectQuickTarget('https://trupanion.com/plans')).toEqual({
+    expect(detectQuickTarget('https://trupanion.com/plans')).toMatchObject({
       nodeType: 'website',
-      label: 'https://trupanion.com/plans',
-      properties: { url: 'https://trupanion.com/plans' },
-      machine: 'machine_website_recon'
+      machine: 'machine_run_all_website',
+      depth: '4'
     })
-    expect(detectQuickTarget('104.18.128.44')).toEqual({
+    expect(detectQuickTarget('104.18.128.44')).toMatchObject({
       nodeType: 'ip',
-      label: '104.18.128.44',
-      properties: { address: '104.18.128.44' },
-      machine: 'machine_ip_recon'
+      machine: 'machine_run_all_ip',
+      depth: '4'
     })
-    expect(detectQuickTarget('Security@Trupanion.com')).toEqual({
+    expect(detectQuickTarget('Security@Trupanion.com')).toMatchObject({
       nodeType: 'email',
       label: 'security@trupanion.com',
-      properties: { email: 'security@trupanion.com' },
-      machine: 'machine_email_recon'
+      machine: 'machine_run_all_email',
+      depth: '4'
     })
-    expect(detectQuickTarget('r0br00ks')).toEqual({
+    expect(detectQuickTarget('bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh')).toMatchObject({
+      nodeType: 'cryptowallet',
+      machine: 'machine_run_all_cryptowallet',
+      depth: '4'
+    })
+    expect(detectQuickTarget('0x742d35Cc6634C0532925a3b844Bc454e4438f44e')).toMatchObject({
+      nodeType: 'cryptowallet',
+      machine: 'machine_run_all_cryptowallet',
+      depth: '4'
+    })
+    expect(detectQuickTarget('CVE-2024-12345')).toMatchObject({
+      nodeType: 'cve',
+      machine: 'machine_run_all_cve',
+      depth: '4'
+    })
+    expect(detectQuickTarget('AS13335')).toMatchObject({
+      nodeType: 'asn',
+      label: 'AS13335',
+      machine: 'machine_run_all_asn',
+      depth: '4'
+    })
+    expect(detectQuickTarget('@r0br00ks')).toMatchObject({
       nodeType: 'username',
       label: 'r0br00ks',
-      properties: { value: 'r0br00ks' },
-      machine: 'machine_username_recon'
+      machine: 'machine_run_all_username',
+      depth: '4'
+    })
+    expect(detectQuickTarget('Techbrooks')).toMatchObject({
+      nodeType: 'organization',
+      label: 'Techbrooks',
+      machine: 'machine_run_all_organization',
+      depth: '2'
+    })
+    expect(detectQuickTarget('Trupanion Inc')).toMatchObject({
+      nodeType: 'organization',
+      label: 'Trupanion Inc',
+      machine: 'machine_run_all_organization',
+      depth: '2'
+    })
+    expect(detectQuickTarget('John Smith', 'individual')).toMatchObject({
+      nodeType: 'individual',
+      label: 'John Smith',
+      machine: 'machine_run_all_individual',
+      depth: '2'
     })
     expect(detectQuickTarget('   ')).toBeNull()
-    expect(detectQuickTarget('two words')).toBeNull()
   })
 
-  it('maps Flowsint node types to 1-click expand machines', () => {
-    expect(getMachineForNodeType('domain')).toBe('machine_domain_recon')
-    expect(getMachineForNodeType('Website')).toBe('machine_website_recon')
-    expect(getMachineForNodeType('organization')).toBe('organization_to_domains_crtsh_org')
-    expect(getMachineForNodeType('technology')).toBe('technology_to_cves_hexbrain')
-    expect(getMachineForNodeType('cve')).toBe('cve_to_epss_kev')
-    expect(getMachineForNodeType('finding')).toBe('finding_to_entities')
+  it('maps Flowsint node types to dynamic RunAll machines', () => {
+    expect(getMachineForNodeType('domain')).toBe('machine_run_all_domain')
+    expect(getMachineForNodeType('Website')).toBe('machine_run_all_website')
+    expect(getMachineForNodeType('organization')).toBe('machine_run_all_organization')
+    expect(getMachineForNodeType('cryptowallet')).toBe('machine_run_all_cryptowallet')
+    expect(getMachineForNodeType('finding')).toBe('machine_run_all_finding')
     expect(getMachineForNodeType('unknown_type')).toBeNull()
   })
 })

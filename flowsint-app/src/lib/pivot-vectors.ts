@@ -399,6 +399,7 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   // Corporate
   organization_to_legal_entities_gleif: 'corp_registry',
   org_to_infos: 'corp_registry',
+  organization_to_brand_domains: 'corp_infra',
   organization_to_domains_crtsh_org: 'corp_infra',
   org_to_domains: 'corp_infra',
   org_to_asn: 'corp_infra',
