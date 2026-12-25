@@ -12,7 +12,9 @@ class MachineDomainRecon(MachineEnricher):
     InputType = Domain
     OutputType = Domain
     ROOT_STEPS = [
-        "domain_to_dns_records_doh", "domain_to_ip", "domain_to_email_security", "domain_to_subdomains_passive",
+        "domain_to_dns_records_doh", "domain_to_ip", "domain_to_email_security",
+        "domain_to_technologies_dns", "domain_to_mail_posture",
+        "domain_to_subdomains_passive",
         "domain_to_takeover_candidates", "domain_to_breaches_xposedornot",
         "domain_to_urlscan_scans", "domain_to_urlscan_ips", "domain_to_urlscan_technologies",
         "domain_to_otx", "domain_to_blacklist_abusebox", "domain_to_whois_rdap", "domain_to_website",

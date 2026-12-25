@@ -1,9 +1,11 @@
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.domain import Domain
+from flowsint_types.finding import Finding
 from flowsint_types.whois import Whois
 
 
@@ -61,6 +63,46 @@ class DomainToWhoisRdap(FetchEnricher):
                 source="RDAP",
             )
         ]
+
+    def postprocess(self, results: List[Dict[str, Any]], input_data: Optional[List[Domain]] = None) -> List[Whois]:
+        out = super().postprocess(results, input_data)
+        now = datetime.now(timezone.utc)
+        for row in results:
+            item = row["item"]
+            data = row["data"] or {}
+            d = item.domain.lower()
+            statuses = [str(s) for s in (data.get("status") or [])]
+            if statuses and not any("transferprohibited" in s.lower().replace(" ", "") for s in statuses):
+                f = Finding(
+                    finding_id=f"rdap-nolock-{d}",
+                    title=f"No registrar transfer lock on {d}",
+                    severity="Low",
+                    component=d,
+                    source="RDAP",
+                )
+                self.create_node(f)
+                self.create_relationship(item, f, "HAS_FINDING")
+            events = {e.get("eventAction"): e.get("eventDate") for e in data.get("events") or []}
+            exp_raw = events.get("expiration")
+            if isinstance(exp_raw, str) and exp_raw:
+                try:
+                    exp = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+                    if exp.tzinfo is None:
+                        exp = exp.replace(tzinfo=timezone.utc)
+                    days = (exp - now).days
+                    if -3650 < days < 30:
+                        f = Finding(
+                            finding_id=f"rdap-expiry-{d}",
+                            title=f"Domain expires in {days} days: {d}" if days >= 0 else f"Domain expired {-days} days ago: {d}",
+                            severity="Medium",
+                            component=d,
+                            source="RDAP",
+                        )
+                        self.create_node(f)
+                        self.create_relationship(item, f, "HAS_FINDING")
+                except ValueError:
+                    pass
+        return out
 
 
 InputType = DomainToWhoisRdap.InputType

@@ -13,6 +13,7 @@ enrichers (nmap, wafw00f) are never in a machine's lists; they only run when som
 import asyncio
 import ipaddress
 import json
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from flowsint_core.core.logger import Logger
@@ -50,6 +51,33 @@ NO_FOLLOW = {
     "domain_to_urlscan_scans", "ip_to_ports_internetdb", "ip_to_ports_shodan",
 }
 
+# Subdomain prioritisation: high-value targets survive the per-type cap ahead of noisy CDN/static hosts.
+_JUICY_LABEL_RE = re.compile(
+    r"^(?:dev|stag|staging|test|uat|qa|preprod|demo|sandbox|internal|intranet|corp|admin|adm|manage|portal|"
+    r"vpn|remote|citrix|rdp|ssh|jump|bastion|git|gitlab|jenkins|ci|build|jira|confluence|wiki|nexus|artifact|"
+    r"sonar|grafana|kibana|elastic|prometheus|db|sql|mysql|postgres|mongo|redis|backup|bak|old|legacy|archive|"
+    r"s3|storage|files|ftp|sftp|api|api-dev|graphql|auth|sso|login|idp|oauth|mail|smtp|imap|webmail|exchange|"
+    r"owa|autodiscover|phpmyadmin|pma|cpanel|whm|status|monitor|nagios|zabbix|vcenter|esxi|printer|cam|iot)(?:[-_0-9].*)?$",
+    re.IGNORECASE,
+)
+_NOISY_LABEL_RE = re.compile(r"^(?:www\d*|m|cdn\d*|static\d*|assets\d*|img\d*|images\d*|media\d*)$", re.IGNORECASE)
+
+
+def sub_score(host: str) -> int:
+    """Rank discovered subdomains so security-relevant hosts survive max_per_type."""
+    parts = host.lower().strip(".").split(".")
+    if not parts:
+        return 0
+    first = parts[0]
+    score = max(0, 24 - len(first))
+    if len(parts) > 3:
+        score += 12
+    if _JUICY_LABEL_RE.match(first):
+        score += 100
+    elif _NOISY_LABEL_RE.match(first):
+        score -= 40
+    return score
+
 
 async def cdn_networks() -> List[Any]:
     nets: List[str] = []
@@ -69,6 +97,9 @@ class MachineEnricher(ParamsEnricher):
     RULES: Dict[str, List[str]] = {}
     # Per-step parameter overrides, e.g. keep archived-URL and code-search results small inside a machine.
     STEP_PARAMS: Dict[str, Dict[str, str]] = {}
+    # Concurrency and per-step timeout so one slow source (e.g. OTX) never stalls the whole graph.
+    MAX_CONCURRENCY: int = 12
+    STEP_TIMEOUT: float = 35.0
 
     @classmethod
     def get_params_schema(cls) -> List[Dict[str, Any]]:
@@ -105,7 +136,10 @@ class MachineEnricher(ParamsEnricher):
         async with sem:
             try:
                 sub = ENRICHER_REGISTRY.get_enricher(name, self.sketch_id, self.scan_id, vault=self.vault, params=dict(self.step_params().get(name, {})))
-                raw = await sub.execute([item.model_dump(mode="json")])
+                raw = await asyncio.wait_for(sub.execute([item.model_dump(mode="json")]), timeout=self.STEP_TIMEOUT)
+            except asyncio.TimeoutError:
+                Logger.error(self.sketch_id, {"message": f"[machine] {name} timed out after {int(self.STEP_TIMEOUT)}s"})
+                return name, item, []
             except Exception as e:  # a failing step must not stop the machine
                 Logger.error(self.sketch_id, {"message": f"[machine] {name} failed: {e}"})
                 return name, item, []
@@ -126,7 +160,7 @@ class MachineEnricher(ParamsEnricher):
         cap = int(float(self.params.get("max_per_type") or 12))
         skip_cdn = str(self.params.get("skip_cdn_ips") or "yes") == "yes"
         nets = await cdn_networks() if skip_cdn else []
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(self.MAX_CONCURRENCY)
         rules = self.rules()
         visited = {self._key(root)}
         done_tasks = set()
@@ -145,7 +179,7 @@ class MachineEnricher(ParamsEnricher):
             stats["levels"] = depth + 1
             results = await asyncio.gather(*tasks)
             stats["steps"] += len(results)
-            fresh: Dict[str, List[Any]] = {}
+            candidates: Dict[str, List[Any]] = {}
             for name, item, outs in results:
                 if name in NO_FOLLOW:
                     continue
@@ -163,8 +197,12 @@ class MachineEnricher(ParamsEnricher):
                                 continue
                         except ValueError:
                             continue
-                    if len(fresh.setdefault(tname, [])) < cap:
-                        fresh[tname].append(o)
+                    candidates.setdefault(tname, []).append(o)
+            fresh: Dict[str, List[Any]] = {}
+            for tname, items in candidates.items():
+                if tname == "Domain" and len(items) > cap:
+                    items = sorted(items, key=lambda d: sub_score(getattr(d, "domain", "")), reverse=True)
+                fresh[tname] = items[:cap]
             stats["entities"] += sum(len(v) for v in fresh.values())
             frontier = [(o, self.rules_for(depth, t)) for t, items in fresh.items() for o in items if self.rules_for(depth, t)]
         return stats

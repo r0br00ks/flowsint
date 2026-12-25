@@ -8,6 +8,7 @@ from flowsint_enrichers import page_extract as pe
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.domain import Domain
+from flowsint_types.finding import Finding
 from flowsint_types.wallet import CryptoWallet
 
 # Maltego: "To DNS Name [Find common DNS names]" / "[Using Name Schema dictionary]". Names that are common on real hosts.
@@ -86,6 +87,25 @@ class DomainToTldVariants(FetchEnricher):
 
     def build(self, item, data: List[str]) -> List[Domain]:
         return [Domain(domain=n) for n in sorted(data) if is_valid_domain(n)]
+
+    def postprocess(self, results: List[Dict[str, Any]], input_data: List[Domain] = None) -> List[Domain]:
+        out = super().postprocess(results, input_data)
+        for row in results:
+            item = row["item"]
+            hits = [n for n in (row.get("data") or []) if is_valid_domain(n)]
+            if hits:
+                d = item.domain.lower()
+                sev = "Medium" if len(hits) > 4 else "Low"
+                f = Finding(
+                    finding_id=f"tld-lookalikes-{d}",
+                    title=f"{len(hits)} lookalike TLD domain(s) resolve for {d}",
+                    severity=sev,
+                    component=d,
+                    source="DNS",
+                )
+                self.create_node(f)
+                self.create_relationship(item, f, "HAS_FINDING")
+        return out
 
 
 @flowsint_enricher
