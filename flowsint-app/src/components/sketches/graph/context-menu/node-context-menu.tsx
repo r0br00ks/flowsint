@@ -26,6 +26,7 @@ import { useParams } from '@tanstack/react-router'
 import { capitalizeFirstLetter } from '@/lib/utils'
 import { getMachineForNodeType } from '@/lib/quick-recon'
 import { PivotVectorList } from '@/components/sketches/pivot-vector-list'
+import { buildSubToolParams, getSubToolConfig } from '@/lib/enricher-subtools'
 import NodeActions from '../node/actions/node-actions'
 import BaseContextMenu from '@/components/xyflow/context-menu'
 import { useGraphStore } from '@/stores/graph-store'
@@ -72,6 +73,7 @@ export default function ContextMenu({
   const { canEdit } = usePermissions()
   const [activeTab, setActiveTab] = useState('enrichers')
   const [groupByVector, setGroupByVector] = useState(true)
+  const [selectedEnricherNames, setSelectedEnricherNames] = useState<Set<string>>(new Set())
   const [enrichersSearchQuery, setEnrichersSearchQuery] = useState('')
   const [flowsSearchQuery, setFlowsSearchQuery] = useState('')
   const { launchFlow } = useLaunchFlow(false)
@@ -127,10 +129,71 @@ export default function ContextMenu({
     setMenu(null)
   }
 
+  const handleToggleSelectEnricher = (enricher: Enricher) => {
+    setSelectedEnricherNames((prev) => {
+      const next = new Set(prev)
+      if (next.has(enricher.name)) next.delete(enricher.name)
+      else next.add(enricher.name)
+      return next
+    })
+  }
+
+  const handleSelectAllEnrichers = (list: Enricher[], select: boolean) => {
+    setSelectedEnricherNames((prev) => {
+      const next = new Set(prev)
+      for (const enr of list) {
+        if (select) next.add(enr.name)
+        else next.delete(enr.name)
+      }
+      return next
+    })
+  }
+
+  const handleRunSelectedEnrichers = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const picked = (enrichers || []).filter((enr: Enricher) =>
+      selectedEnricherNames.has(enr.name)
+    )
+    if (picked.length === 0) return
+
+    const needsPrompt = picked.filter(
+      (enr: Enricher) =>
+        !getSubToolConfig(enr.name) &&
+        (enr.params_schema || []).some((p: any) => p?.required || p?.name === 'authorized')
+    )
+    const immediate = picked.filter((enr: Enricher) => !needsPrompt.includes(enr))
+
+    for (const enr of immediate) {
+      const subParams = buildSubToolParams(enr.name)
+      launchEnricher(
+        [node.id],
+        enr.name,
+        sketchId,
+        Object.keys(subParams).length ? subParams : undefined
+      )
+    }
+    if (needsPrompt.length > 0) {
+      const first = needsPrompt[0]
+      onRequestParams?.({
+        enricherName: first.name,
+        paramsSchema: first.params_schema || [],
+        nodeIds: [node.id]
+      })
+    }
+    setSelectedEnricherNames(new Set())
+    setMenu(null)
+  }
+
   const handleRunPassiveVector = (e: React.MouseEvent, passiveEnrichers: Enricher[]) => {
     e.stopPropagation()
     for (const enr of passiveEnrichers) {
-      launchEnricher([node.id], enr.name, sketchId)
+      const subParams = buildSubToolParams(enr.name)
+      launchEnricher(
+        [node.id],
+        enr.name,
+        sketchId,
+        Object.keys(subParams).length ? subParams : undefined
+      )
     }
     setMenu(null)
   }
@@ -138,7 +201,13 @@ export default function ContextMenu({
   const handleQuickExpand = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!quickMachine) return
-    launchEnricher([node.id], quickMachine, sketchId)
+    const subParams = buildSubToolParams(quickMachine)
+    launchEnricher(
+      [node.id],
+      quickMachine,
+      sketchId,
+      Object.keys(subParams).length ? subParams : undefined
+    )
     setMenu(null)
   }
 
@@ -276,6 +345,9 @@ export default function ContextMenu({
                   sketchId={sketchId}
                   searchQuery={enrichersSearchQuery}
                   mode="context-menu"
+                  selectedEnricherNames={selectedEnricherNames}
+                  onToggleSelectEnricher={handleToggleSelectEnricher}
+                  onSelectAllEnrichers={handleSelectAllEnrichers}
                   onSelectOrLaunch={handleEnricherClick}
                   onRunPassiveVector={handleRunPassiveVector}
                 />
@@ -325,6 +397,21 @@ export default function ContextMenu({
                 </div>
               )}
             </div>
+            {groupByVector && selectedEnricherNames.size > 0 && (
+              <div className="px-2.5 py-2 border-t border-border bg-background/95 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] text-muted-foreground">
+                  {selectedEnricherNames.size} selected
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleRunSelectedEnrichers}
+                  className="h-7 px-3 text-xs font-medium"
+                >
+                  Run Selected ({selectedEnricherNames.size})
+                </Button>
+              </div>
+            )}
           </TabsContent>
 
           {/* Flows Tab */}

@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { Enricher, Flow } from '@/types'
 import { PivotVectorList } from '@/components/sketches/pivot-vector-list'
+import { buildSubToolParams, getSubToolConfig } from '@/lib/enricher-subtools'
 import {
   EnricherParamsSheet,
   type PendingEnricherLaunch
@@ -58,6 +59,7 @@ const LaunchEnricherOrFlowPanel = memo(
     const { id: sketch_id } = useParams({ strict: false })
     const [isOpen, setIsOpen] = useState(false)
     const [selectedEnricher, setSelectedEnricher] = useState<Enricher | Flow | null>(null)
+    const [selectedEnricherNames, setSelectedEnricherNames] = useState<Set<string>>(new Set())
     const [activeTab, setActiveTab] = useState('enrichers')
     const [groupByVector, setGroupByVector] = useState(true)
     const [enrichersSearchQuery, setEnrichersSearchQuery] = useState('')
@@ -100,11 +102,37 @@ const LaunchEnricherOrFlowPanel = memo(
       setSelectedEnricher(enricher)
     }, [])
 
+    const handleToggleSelectEnricher = useCallback((enricher: Enricher) => {
+      setSelectedEnricherNames((prev) => {
+        const next = new Set(prev)
+        if (next.has(enricher.name)) next.delete(enricher.name)
+        else next.add(enricher.name)
+        return next
+      })
+    }, [])
+
+    const handleSelectAllEnrichers = useCallback((list: Enricher[], select: boolean) => {
+      setSelectedEnricherNames((prev) => {
+        const next = new Set(prev)
+        for (const enr of list) {
+          if (select) next.add(enr.name)
+          else next.delete(enr.name)
+        }
+        return next
+      })
+    }, [])
+
     const handleRunPassiveVector = useCallback(
       (e: React.MouseEvent, passiveEnrichers: Enricher[]) => {
         e.stopPropagation()
         for (const enr of passiveEnrichers) {
-          launchEnricher(values, enr.name, sketch_id)
+          const subParams = buildSubToolParams(enr.name)
+          launchEnricher(
+            values,
+            enr.name,
+            sketch_id,
+            Object.keys(subParams).length ? subParams : undefined
+          )
         }
         handleCloseModal()
       },
@@ -112,30 +140,46 @@ const LaunchEnricherOrFlowPanel = memo(
     )
 
     const handleLaunchPanel = useCallback(() => {
-      if (selectedEnricher) {
-        // Check if it's an Enricher or Flow based on the active tab
-        if (activeTab === 'enrichers') {
-          const enricher = selectedEnricher as Enricher
-          if (enricher.params_schema?.length) {
-            // Hand over to the params sheet; it launches on submit.
-            setPendingLaunch({
-              enricherName: enricher.name,
-              paramsSchema: enricher.params_schema,
-              nodeIds: values
-            })
-          } else {
-            // For enrichers, use name
-            launchEnricher(values, enricher.name, sketch_id)
-          }
-        } else {
-          // For flows, use id
-          launchFlow(values, (selectedEnricher as Flow).id, sketch_id)
+      if (activeTab === 'enrichers') {
+        const picked = (enrichers || []).filter((e: Enricher) => selectedEnricherNames.has(e.name))
+        if (picked.length === 0) return
+
+        // If a single enricher needs manual required params (e.g. authorized=yes) and has no gear subtools, open params sheet
+        const needsPrompt = picked.filter(
+          (e: Enricher) =>
+            !getSubToolConfig(e.name) &&
+            (e.params_schema || []).some((p: any) => p?.required || p?.name === 'authorized')
+        )
+        const immediate = picked.filter((e: Enricher) => !needsPrompt.includes(e))
+
+        for (const enr of immediate) {
+          const subParams = buildSubToolParams(enr.name)
+          launchEnricher(
+            values,
+            enr.name,
+            sketch_id,
+            Object.keys(subParams).length ? subParams : undefined
+          )
         }
+        if (needsPrompt.length > 0) {
+          const first = needsPrompt[0]
+          setPendingLaunch({
+            enricherName: first.name,
+            paramsSchema: first.params_schema || [],
+            nodeIds: values
+          })
+        }
+        setSelectedEnricherNames(new Set())
+        handleCloseModal()
+      } else if (selectedEnricher) {
+        launchFlow(values, (selectedEnricher as Flow).id, sketch_id)
         handleCloseModal()
       }
     }, [
-      selectedEnricher,
       activeTab,
+      enrichers,
+      selectedEnricherNames,
+      selectedEnricher,
       launchEnricher,
       launchFlow,
       values,
@@ -257,12 +301,10 @@ const LaunchEnricherOrFlowPanel = memo(
                         sketchId={sketch_id}
                         searchQuery={enrichersSearchQuery}
                         mode="sheet"
-                        selectedEnricherName={
-                          selectedEnricher && 'name' in selectedEnricher
-                            ? selectedEnricher.name
-                            : undefined
-                        }
-                        onSelectOrLaunch={(_e, enricher) => handleSelectEnricher(enricher)}
+                        selectedEnricherNames={selectedEnricherNames}
+                        onToggleSelectEnricher={handleToggleSelectEnricher}
+                        onSelectAllEnrichers={handleSelectAllEnrichers}
+                        onSelectOrLaunch={(_e, enricher) => handleToggleSelectEnricher(enricher)}
                         onRunPassiveVector={handleRunPassiveVector}
                       />
                     ) : filteredEnrichers.length > 0 ? (
@@ -468,10 +510,18 @@ const LaunchEnricherOrFlowPanel = memo(
               </Button>
               <Button
                 onClick={handleLaunchPanel}
-                disabled={!selectedEnricher}
+                disabled={
+                  activeTab === 'enrichers'
+                    ? selectedEnricherNames.size === 0
+                    : !selectedEnricher
+                }
                 className="bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary"
               >
-                Launch enricher
+                {activeTab === 'enrichers'
+                  ? selectedEnricherNames.size > 0
+                    ? `Run Selected (${selectedEnricherNames.size})`
+                    : 'Select enrichers'
+                  : 'Launch flow'}
               </Button>
             </SheetFooter>
           </SheetContent>

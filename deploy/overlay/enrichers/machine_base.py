@@ -116,6 +116,13 @@ class MachineEnricher(ParamsEnricher):
                 "default": "yes",
                 "options": [{"label": "Yes", "value": "yes"}, {"label": "No", "value": "no"}],
             },
+            {
+                "name": "skip_steps",
+                "type": "string",
+                "description": "Optional comma-separated sub-enricher names to skip (used by the UI gear selector to save credits).",
+                "required": False,
+                "default": "",
+            },
         ]
 
     def root_steps(self) -> List[str]:
@@ -182,12 +189,14 @@ class MachineEnricher(ParamsEnricher):
         max_depth = int(float(self.params.get("max_depth") or 4))
         cap = int(float(self.params.get("max_per_type") or 12))
         skip_cdn = str(self.params.get("skip_cdn_ips") or "yes") == "yes"
+        raw_skip = str(self.params.get("skip_steps") or "")
+        skip_steps = {s.strip() for s in raw_skip.split(",") if s.strip()}
         nets = await cdn_networks() if skip_cdn else []
         sem = asyncio.Semaphore(self.MAX_CONCURRENCY)
         rules = self.rules()
         visited = {self._key(root)}
         done_tasks = set()
-        frontier: List[Tuple[Any, List[str]]] = [(root, self.root_steps())]
+        frontier: List[Tuple[Any, List[str]]] = [(root, [s for s in self.root_steps() if s not in skip_steps])]
         started_at = time.time()
         stats = {"steps": 0, "entities": 0, "skipped_cdn": 0, "levels": 0}
         for depth in range(max_depth):
@@ -197,6 +206,8 @@ class MachineEnricher(ParamsEnricher):
             tasks = []
             for item, names in frontier:
                 for n in names:
+                    if n in skip_steps:
+                        continue
                     tk = (n, self._key(item))
                     if tk not in done_tasks:
                         done_tasks.add(tk)

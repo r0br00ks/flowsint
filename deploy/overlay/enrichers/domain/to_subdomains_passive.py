@@ -52,7 +52,14 @@ class DomainToSubdomainsPassive(FetchEnricher):
                 "description": "Keep the top N highest-value subdomains (ranked by security relevance). Set 0 for unlimited.",
                 "required": False,
                 "default": str(DEFAULT_MAX_SUBDOMAINS),
-            }
+            },
+            {
+                "name": "sources",
+                "type": "string",
+                "description": "Optional comma-separated sources to query (certspotter,hackertarget,urlscan,shodan,subdomain.center,rapiddns). Empty = all.",
+                "required": False,
+                "default": "",
+            },
         ]
 
     def label_of(self, item) -> str:
@@ -105,6 +112,8 @@ class DomainToSubdomainsPassive(FetchEnricher):
 
     async def fetch(self, item) -> Dict[str, List[str]]:
         d = item.domain.lower()
+        raw_sources = str(self.params.get("sources") or "").strip()
+        allowed = {s.strip().lower() for s in raw_sources.split(",") if s.strip()} if raw_sources else None
         found: Dict[str, List[str]] = {}
         for label, fn in (
             ("certspotter", self._certspotter),
@@ -114,6 +123,8 @@ class DomainToSubdomainsPassive(FetchEnricher):
             ("subdomain.center", self._subdomaincenter),
             ("rapiddns", self._rapiddns),
         ):
+            if allowed is not None and label.lower() not in allowed:
+                continue
             try:
                 for n in await fn(d):
                     n = n.strip().lower().lstrip("*.")
