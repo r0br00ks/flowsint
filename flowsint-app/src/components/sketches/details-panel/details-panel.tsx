@@ -14,6 +14,7 @@ import { FieldType, FormField, findActionItemByKey } from '@/lib/action-items'
 import { CopyButton } from '@/components/copy'
 import {
   Rocket,
+  Zap,
   Link2,
   MousePointer,
   ArrowDownLeft,
@@ -21,6 +22,8 @@ import {
   ChevronRight as ChevronRightIcon
 } from 'lucide-react'
 import LaunchFlow from '../launch-enricher'
+import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
+import { getMachineForNodeType } from '@/lib/quick-recon'
 import NodeActions from '../graph/node/actions/node-actions'
 import { useParams } from '@tanstack/react-router'
 import { usePermissions } from '@/hooks/use-can'
@@ -300,6 +303,7 @@ StatusCodeBadge.displayName = 'StatusCodeBadge'
 const DetailsPanel = memo(() => {
   const { id: sketchId } = useParams({ strict: false })
   const { canEdit } = usePermissions()
+  const { launchEnricher } = useLaunchEnricher()
   const nodesLength = useGraphStore((s) => s.nodesLength)
   const node = useGraphStore((s) => s.getCurrentNode())
   const updateNode = useGraphStore((s) => s.updateNode)
@@ -496,6 +500,7 @@ const DetailsPanel = memo(() => {
 
   const propertiesFields = Object.entries(formData.nodeProperties)
   const metadataFields = Object.entries(formData.nodeMetadata).filter(([key]) => key !== 'notes')
+  const quickMachine = getMachineForNodeType(node.nodeType)
 
   // ── Render ──────────────────────────────────────────────────────────────────
 
@@ -530,9 +535,23 @@ const DetailsPanel = memo(() => {
 
       {/* Enrich CTA */}
       {canEdit && (
-        <div className="px-6 pb-4 shrink-0">
+        <div className="px-6 pb-4 shrink-0 flex items-center gap-2 flex-wrap">
+          {quickMachine && (
+            <Button
+              className="rounded-full h-8 gap-1.5 px-4 text-sm"
+              size="sm"
+              onClick={() => launchEnricher([node.id], quickMachine, sketchId)}
+            >
+              <Zap className="size-3.5" strokeWidth={1.7} />
+              Quick Expand
+            </Button>
+          )}
           <LaunchFlow values={[node.id]} type={node.nodeType}>
-            <Button className="rounded-full h-8 gap-1.5 px-4 text-sm" size="sm">
+            <Button
+              variant={quickMachine ? 'outline' : 'default'}
+              className="rounded-full h-8 gap-1.5 px-4 text-sm"
+              size="sm"
+            >
               <Rocket className="size-3.5" strokeWidth={1.7} />
               Enrich
             </Button>

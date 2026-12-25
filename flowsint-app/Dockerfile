@@ -14,6 +14,7 @@ COPY . .
 # served through the nginx reverse proxy below. Only override for an external API origin.
 ARG VITE_API_URL=""
 ENV VITE_API_URL=${VITE_API_URL}
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 
 RUN yarn build
 
