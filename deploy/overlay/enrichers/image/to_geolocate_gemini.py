@@ -1,11 +1,20 @@
-"""Visual OSINT & AI Geolocation for an Image using Gemini Vision API + Google Search Grounding (Paid / LLM)."""
+"""Visual OSINT & AI Geolocation for an Image using Gemini Vision API (Paid / Opt-in).
+
+Security & reliability:
+  - Sends GEMINI_API_KEY in the ``x-goog-api-key`` header (never in the URL query string).
+  - Downscales large camera photos (>1600px) to a compact JPEG before calling Gemini.
+  - Automatically falls back from grounded (Google Search) to non-grounded Gemini Vision on HTTP 429
+    so free-tier grounding quotas never cause a silent failure.
+"""
 
 import base64
+import io
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import httpx
+from PIL import Image as PilImage
 
 from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers.image.to_exif import load_image_bytes
@@ -19,13 +28,14 @@ from flowsint_types.organization import Organization
 from flowsint_types.phone import Phone
 
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_DIM = 1600
 
 GEO_PROMPT = (
     "You are a visual OSINT and geolocation analyst supporting an authorized defensive/missing-persons investigation. "
     "Analyze this image carefully: architecture, street signs, road markings, storefronts, language/script, landmarks, "
-    "vegetation, vehicles, phone numbers, domains, and lighting. "
+    "vegetation, vehicles, phone numbers, domains, clothing, indoor/outdoor clues, and lighting. "
     "Return ONLY a JSON object with keys: "
-    '{"summary": "1-2 sentence assessment", '
+    '{"summary": "1-2 sentence assessment of what is in the photo and likely setting/location", '
     '"visual_clues": ["clue 1", "clue 2"], '
     '"locations": [{"address": "landmark or street if known", "city": "", "country": "", "confidence": "High|Medium|Low", "reasoning": ""}], '
     '"organizations": ["visible business or org name"], '
@@ -35,43 +45,92 @@ GEO_PROMPT = (
 )
 
 
-async def _call_gemini_vision(image_bytes: bytes, mime_type: str) -> Dict[str, Any]:
+def shrink_image_for_vision(raw: bytes, mime_type: str) -> Tuple[bytes, str]:
+    """Resize large camera photos (e.g. 4000x3000) to <=1600px JPEG so Vision API calls stay fast and small."""
+    try:
+        with PilImage.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if max(w, h) <= MAX_DIM and len(raw) <= 1_500_000:
+                return raw, mime_type
+            img = img.convert("RGB")
+            img.thumbnail((MAX_DIM, MAX_DIM))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            return buf.getvalue(), "image/jpeg"
+    except Exception:
+        return raw, mime_type
+
+
+async def call_gemini_vision(image_bytes: bytes, mime_type: str, prompt: str = GEO_PROMPT) -> Dict[str, Any]:
     key = oh.env("GEMINI_API_KEY")
     if not key:
         raise oh.SourceError(
-            "GEMINI_API_KEY is not set on this container. Set FLOWSINT_GEMINI_API_KEY in Coolify env to enable Gemini Visual Geolocation."
+            "GEMINI_API_KEY is not set on this container. Set FLOWSINT_GEMINI_API_KEY in Coolify env to enable Gemini Visual OSINT."
         )
-    model = oh.env("GEMINI_VISION_MODEL", "gemini-2.5-flash")
-    b64 = base64.b64encode(image_bytes).decode("ascii")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    payload: Dict[str, Any] = {
+    primary_model = oh.env("GEMINI_VISION_MODEL", "gemini-2.5-flash")
+    small_bytes, small_mime = shrink_image_for_vision(image_bytes, mime_type)
+    b64 = base64.b64encode(small_bytes).decode("ascii")
+
+    base_payload: Dict[str, Any] = {
         "contents": [
             {
                 "parts": [
-                    {"text": GEO_PROMPT},
-                    {"inline_data": {"mime_type": mime_type, "data": b64}},
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": small_mime, "data": b64}},
                 ]
             }
         ],
-        "tools": [{"google_search": {}}],
         "generationConfig": {"temperature": 0.1},
     }
+
+    # Try grounded first; if 429/400/403/404 (e.g. grounding quota), fall back immediately to non-grounded.
+    attempts = [
+        (primary_model, True),
+        (primary_model, False),
+    ]
+    last_err = "no response"
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+
     async with httpx.AsyncClient(timeout=90.0) as client:
-        r = await client.post(url, params={"key": key}, json=payload)
-    if r.status_code != 200:
-        raise oh.SourceError(f"Gemini Vision HTTP {r.status_code}: {r.text[:160]}")
-    body = r.json()
-    parts = (((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
-    text = "\n".join(str(p.get("text") or "") for p in parts)
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        return {"summary": text[:300] or "No structured geolocation returned", "locations": [], "organizations": [], "domains": [], "phones": []}
-    return json.loads(m.group(0))
+        for model, use_search in attempts:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            payload = dict(base_payload)
+            if use_search:
+                payload["tools"] = [{"google_search": {}}]
+            try:
+                r = await client.post(url, headers=headers, json=payload)
+            except httpx.HTTPError as e:
+                last_err = f"{type(e).__name__}: {str(e)[:120]}"
+                continue
+            if r.status_code == 200:
+                body = r.json()
+                parts = (((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                text = "\n".join(str(p.get("text") or "") for p in parts)
+                m = re.search(r"\{.*\}", text, re.S)
+                if not m:
+                    return {
+                        "summary": text[:300] or "Visual OSINT analysis complete",
+                        "visual_clues": [],
+                        "locations": [],
+                        "organizations": [],
+                        "domains": [],
+                        "phones": [],
+                    }
+                return json.loads(m.group(0))
+            last_err = f"HTTP {r.status_code}: {r.text[:160]}"
+            if r.status_code not in (400, 403, 404, 429, 500, 503):
+                break
+
+    raise oh.SourceError(f"Gemini Vision failed ({last_err})")
+
+
+# Backwards-compatible alias for tests
+_call_gemini_vision = call_gemini_vision
 
 
 @flowsint_enricher
 class ImageToGeolocateGemini(FetchEnricher):
-    """[Paid / Gemini Vision + Search Grounding] Analyzes a photo's landmarks, street signs, storefronts, language, and environment to propose candidate Locations and extract visible organizations, domains, and phone numbers."""
+    """[Paid / Gemini Vision] Analyzes a photo's landmarks, street signs, storefronts, language, and environment to propose candidate Locations and extract visible organizations, domains, and phone numbers."""
 
     InputType = Image
     OutputType = Location
@@ -95,7 +154,7 @@ class ImageToGeolocateGemini(FetchEnricher):
 
     async def fetch(self, item: Image) -> Dict[str, Any]:
         raw, mime = await load_image_bytes(item.url, max_bytes=MAX_IMAGE_BYTES)
-        return await _call_gemini_vision(raw, mime)
+        return await call_gemini_vision(raw, mime, GEO_PROMPT)
 
     def build(self, item: Image, data: Dict[str, Any]) -> List[Any]:
         out: List[Any] = []

@@ -28,6 +28,7 @@ from flowsint_types.website import Website
 SKIP_WORDS = (
     "_llm",
     "_gemini",
+    "_reverse_search",
     "dummy",
     "spiderfoot",
     "dehashed",

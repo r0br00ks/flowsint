@@ -457,7 +457,8 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   // Visual / Media OSINT
   machine_run_all_image: 'machines',
   image_to_exif: 'media_forensics',
-  image_to_geolocate_gemini: 'media_geo'
+  image_to_geolocate_gemini: 'media_geo',
+  image_to_reverse_search: 'media_reverse'
 }
 
 export function isActiveEnricher(enricher: Enricher): boolean {

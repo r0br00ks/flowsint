@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -102,11 +103,11 @@ def parse_image_bytes(raw: bytes) -> Dict[str, Any]:
                 gps_lat = _dms_to_deg(gps_named.get("GPSLatitude"), gps_named.get("GPSLatitudeRef", "N"))
                 gps_lon = _dms_to_deg(gps_named.get("GPSLongitude"), gps_named.get("GPSLongitudeRef", "E"))
 
-        make = tags.get("Make") or ""
-        model = tags.get("Model") or ""
+        make = re.sub(r"\s+", " ", tags.get("Make") or "").strip()
+        model = re.sub(r"\s+", " ", tags.get("Model") or "").strip()
         camera = " ".join(x for x in (make, model) if x).strip() or None
-        captured_at = tags.get("DateTimeOriginal") or tags.get("DateTime") or None
-        software = tags.get("Software") or None
+        captured_at = re.sub(r"\s+", " ", tags.get("DateTimeOriginal") or tags.get("DateTime") or "").strip() or None
+        software = re.sub(r"\s+", " ", tags.get("Software") or "").strip() or None
 
         return {
             "sha256": sha256,

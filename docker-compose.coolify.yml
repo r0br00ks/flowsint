@@ -251,6 +251,9 @@ services:
       # Optional Gemini Vision API key for image_to_geolocate_gemini (opt-in paid/LLM enricher).
       - GEMINI_API_KEY=${FLOWSINT_GEMINI_API_KEY:-}
       - GEMINI_VISION_MODEL=${FLOWSINT_GEMINI_VISION_MODEL:-gemini-2.5-flash}
+      # Reverse image search (Tavily visual web search + optional SerpAPI Google Lens).
+      - TAVILY_API_KEY=${FLOWSINT_TAVILY_API_KEY:-}
+      - SERPAPI_API_KEY=${FLOWSINT_SERPAPI_API_KEY:-}
       # Xalgorix scanner (worker only: enrichers run here). Copies of Bitwarden XALGORIX__USERNAME and XALGORIX__PASSWORD.
       - XALGORIX_URL=${FLOWSINT_XALGORIX_URL:-http://100.93.251.35:2903}
       - XALGORIX_USERNAME=${FLOWSINT_XALGORIX_USERNAME:-}

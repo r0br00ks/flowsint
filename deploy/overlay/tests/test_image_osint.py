@@ -104,3 +104,24 @@ def test_exif_ignores_null_island_and_patch_location_optional(tmp_path) -> None:
     spec.loader.exec_module(mod)
     mod.patch(tmp_path)
     assert "city: Optional[str]" in target.read_text()
+
+
+def test_image_to_reverse_search_spawns_websites_domains_and_finding() -> None:
+    from flowsint_enrichers.image import to_reverse_search
+    from flowsint_types.website import Website
+
+    enr = to_reverse_search.ImageToReverseSearch(sketch_id="s1", scan_id="c1", graph_service=MagicMock())
+    data = {
+        "summary": "Techbrooks storefront sign",
+        "extracted_text": ["Techbrooks", "Vancouver"],
+        "queries": ["Techbrooks Vancouver storefront"],
+        "matches": [
+            {"url": "https://techbrooks.ca/about", "title": "Techbrooks About", "source": "Tavily Visual Web Search"},
+            {"url": "https://news.example.org/story", "title": "News Story", "source": "Tavily Visual Web Search"},
+        ],
+    }
+    built = enr.build(Image(url="flowsint://image/abc123"), data)
+    objs = [x[0] if isinstance(x, tuple) else x for x in built]
+    assert any(isinstance(o, Website) and "techbrooks.ca" in str(o.url) for o in objs)
+    assert any(isinstance(o, Domain) and o.domain == "techbrooks.ca" for o in objs)
+    assert any(isinstance(o, Finding) and "2 web sighting(s)" in (o.title or "") for o in objs)
