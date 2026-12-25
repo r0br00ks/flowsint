@@ -15,13 +15,17 @@ import {
   BadgeCheck,
   BadgeAlert,
   Settings,
-  SquareArrowOutUpRight
+  SquareArrowOutUpRight,
+  Layers,
+  List
 } from 'lucide-react'
 import { Enricher, Flow, GraphNode } from '@/types'
 import { useLaunchFlow } from '@/hooks/use-launch-flow'
 import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
 import { useParams } from '@tanstack/react-router'
 import { capitalizeFirstLetter } from '@/lib/utils'
+import { getMachineForNodeType } from '@/lib/quick-recon'
+import { PivotVectorList } from '@/components/sketches/pivot-vector-list'
 import NodeActions from '../node/actions/node-actions'
 import BaseContextMenu from '@/components/xyflow/context-menu'
 import { useGraphStore } from '@/stores/graph-store'
@@ -67,11 +71,13 @@ export default function ContextMenu({
   const { id: sketchId } = useParams({ strict: false })
   const { canEdit } = usePermissions()
   const [activeTab, setActiveTab] = useState('enrichers')
+  const [groupByVector, setGroupByVector] = useState(true)
   const [enrichersSearchQuery, setEnrichersSearchQuery] = useState('')
   const [flowsSearchQuery, setFlowsSearchQuery] = useState('')
   const { launchFlow } = useLaunchFlow(false)
   const { launchEnricher } = useLaunchEnricher(false)
   const toggleNodeSelection = useGraphStore((s) => s.toggleNodeSelection)
+  const quickMachine = getMachineForNodeType(node.nodeType)
 
   const { data: enrichers, isLoading: isLoadingEnrichers } = useQuery({
     queryKey: ['enrichers', node.nodeType],
@@ -118,6 +124,21 @@ export default function ContextMenu({
     } else {
       launchEnricher([node.id], enricher.name, sketchId)
     }
+    setMenu(null)
+  }
+
+  const handleRunPassiveVector = (e: React.MouseEvent, passiveEnrichers: Enricher[]) => {
+    e.stopPropagation()
+    for (const enr of passiveEnrichers) {
+      launchEnricher([node.id], enr.name, sketchId)
+    }
+    setMenu(null)
+  }
+
+  const handleQuickExpand = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!quickMachine) return
+    launchEnricher([node.id], quickMachine, sketchId)
     setMenu(null)
   }
 
@@ -178,21 +199,58 @@ export default function ContextMenu({
         <Tabs value={activeTab} className="flex-1 flex flex-col min-h-0">
           {/* Enrichers Tab */}
           <TabsContent value="enrichers" className="flex-1 flex flex-col min-h-0 mt-0">
-            {/* Enrichers Search */}
-            <div className="px-3 py-2 border-b border-border shrink-0">
-              <div className="relative">
-                <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                <Input
-                  type="search"
-                  placeholder="Search enrichers..."
-                  value={enrichersSearchQuery}
-                  onChange={(e) => {
-                    e.stopPropagation()
-                    setEnrichersSearchQuery(e.target.value)
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="h-7 pl-7 text-xs"
-                />
+            {/* Quick Expand + Enrichers Search */}
+            <div className="px-3 py-2 border-b border-border shrink-0 space-y-1.5">
+              {quickMachine && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleQuickExpand}
+                  className="w-full h-7 text-xs justify-start gap-1.5 font-medium"
+                >
+                  <Zap className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="truncate">Quick Expand ({quickMachine})</span>
+                </Button>
+              )}
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    placeholder="Search enrichers..."
+                    value={enrichersSearchQuery}
+                    onChange={(e) => {
+                      e.stopPropagation()
+                      setEnrichersSearchQuery(e.target.value)
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="h-7 pl-7 text-xs"
+                  />
+                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant={groupByVector ? 'secondary' : 'ghost'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setGroupByVector((v) => !v)
+                      }}
+                      className="h-7 w-7 shrink-0"
+                    >
+                      {groupByVector ? (
+                        <Layers className="h-3.5 w-3.5" />
+                      ) : (
+                        <List className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    {groupByVector ? 'Grouped by ATT&CK / OSINT vectors (click for flat list)' : 'Flat list (click to group by vectors)'}
+                  </TooltipContent>
+                </Tooltip>
               </div>
             </div>
 
@@ -210,6 +268,15 @@ export default function ContextMenu({
                     </div>
                   ))}
                 </div>
+              ) : groupByVector && (!enrichersSearchQuery.trim() || filteredEnrichers.length > 0) ? (
+                <PivotVectorList
+                  enrichers={filteredEnrichers}
+                  nodeType={node.nodeType}
+                  searchQuery={enrichersSearchQuery}
+                  mode="context-menu"
+                  onSelectOrLaunch={handleEnricherClick}
+                  onRunPassiveVector={handleRunPassiveVector}
+                />
               ) : filteredEnrichers.length > 0 ? (
                 <div className="p-1">
                   {filteredEnrichers.map((enricher: Enricher) => (

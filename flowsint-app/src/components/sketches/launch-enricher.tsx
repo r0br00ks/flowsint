@@ -30,9 +30,12 @@ import {
   GitBranch,
   FileX,
   Sparkles,
-  Settings
+  Settings,
+  Layers,
+  List
 } from 'lucide-react'
 import { Enricher, Flow } from '@/types'
+import { PivotVectorList } from '@/components/sketches/pivot-vector-list'
 import {
   EnricherParamsSheet,
   type PendingEnricherLaunch
@@ -56,6 +59,7 @@ const LaunchEnricherOrFlowPanel = memo(
     const [isOpen, setIsOpen] = useState(false)
     const [selectedEnricher, setSelectedEnricher] = useState<Enricher | Flow | null>(null)
     const [activeTab, setActiveTab] = useState('enrichers')
+    const [groupByVector, setGroupByVector] = useState(true)
     const [enrichersSearchQuery, setEnrichersSearchQuery] = useState('')
     const [flowsSearchQuery, setFlowsSearchQuery] = useState('')
     const [pendingLaunch, setPendingLaunch] = useState<PendingEnricherLaunch | null>(null)
@@ -95,6 +99,17 @@ const LaunchEnricherOrFlowPanel = memo(
     const handleSelectEnricher = useCallback((enricher: Enricher | Flow) => {
       setSelectedEnricher(enricher)
     }, [])
+
+    const handleRunPassiveVector = useCallback(
+      (e: React.MouseEvent, passiveEnrichers: Enricher[]) => {
+        e.stopPropagation()
+        for (const enr of passiveEnrichers) {
+          launchEnricher(values, enr.name, sketch_id)
+        }
+        handleCloseModal()
+      },
+      [launchEnricher, values, sketch_id, handleCloseModal]
+    )
 
     const handleLaunchPanel = useCallback(() => {
       if (selectedEnricher) {
@@ -178,9 +193,9 @@ const LaunchEnricherOrFlowPanel = memo(
             <Tabs value={activeTab} className="flex-1 flex flex-col min-h-0">
               {/* Enrichers Tab */}
               <TabsContent value="enrichers" className="flex-1 flex flex-col min-h-0 mt-0">
-                {/* Enrichers Search */}
-                <div className="px-4 py-2 border-b border-border">
-                  <div className="relative">
+                {/* Enrichers Search + View Toggle */}
+                <div className="px-4 py-2 border-b border-border flex items-center gap-2">
+                  <div className="relative flex-1">
                     <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-muted-foreground" />
                     <Input
                       type="search"
@@ -190,6 +205,17 @@ const LaunchEnricherOrFlowPanel = memo(
                       className="h-8 pl-7 text-sm"
                     />
                   </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={groupByVector ? 'secondary' : 'ghost'}
+                    onClick={() => setGroupByVector((v) => !v)}
+                    className="h-8 px-2.5 text-xs gap-1 shrink-0"
+                    title={groupByVector ? 'Switch to flat list' : 'Group by ATT&CK / OSINT vectors'}
+                  >
+                    {groupByVector ? <Layers className="h-3.5 w-3.5" /> : <List className="h-3.5 w-3.5" />}
+                    {groupByVector ? 'Vectors' : 'List'}
+                  </Button>
                 </div>
 
                 {/* Enrichers List */}
@@ -224,6 +250,20 @@ const LaunchEnricherOrFlowPanel = memo(
                           </CardHeader>
                         </Card>
                       ))
+                    ) : groupByVector && (!enrichersSearchQuery.trim() || filteredEnrichers.length > 0) ? (
+                      <PivotVectorList
+                        enrichers={filteredEnrichers}
+                        nodeType={type}
+                        searchQuery={enrichersSearchQuery}
+                        mode="sheet"
+                        selectedEnricherName={
+                          selectedEnricher && 'name' in selectedEnricher
+                            ? selectedEnricher.name
+                            : undefined
+                        }
+                        onSelectOrLaunch={(_e, enricher) => handleSelectEnricher(enricher)}
+                        onRunPassiveVector={handleRunPassiveVector}
+                      />
                     ) : filteredEnrichers.length > 0 ? (
                       filteredEnrichers.map((enricher: Enricher) => (
                         <Card
