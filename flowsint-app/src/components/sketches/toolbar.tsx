@@ -17,7 +17,10 @@ import {
   Download,
   LassoSelect,
   ChevronDown,
-  SquareDashed
+  SquareDashed,
+  Pause,
+  Play,
+  Sparkles
 } from 'lucide-react'
 import { memo, useCallback } from 'react'
 import { toast } from 'sonner'
@@ -121,6 +124,10 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
   const setIsSelectorModeActive = useGraphControls((s) => s.setIsSelectorModeActive)
   const selectionMode = useGraphControls((s) => s.selectionMode)
   const setSelectionMode = useGraphControls((s) => s.setSelectionMode)
+  const bubbleMode = useGraphControls((s) => s.bubbleMode)
+  const setBubbleMode = useGraphControls((s) => s.setBubbleMode)
+  const physicsPaused = useGraphControls((s) => s.physicsPaused)
+  const setPhysicsPaused = useGraphControls((s) => s.setPhysicsPaused)
   const selectedNodes = useGraphStore((s) => s.selectedNodes)
   const setOpenAddRelationDialog = useGraphStore((state) => state.setOpenAddRelationDialog)
   const setOpenMergeDialog = useGraphStore((state) => state.setOpenMergeDialog)
@@ -257,6 +264,29 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
             onClick={zoomToSelection}
             disabled={view !== 'graph' || isSelectorModeActive || selectedNodes.length < 2}
           />
+          {view === 'graph' && (
+            <>
+              <Separator orientation="vertical" className="h-5" />
+              <ToolbarButton
+                icon={
+                  physicsPaused ? (
+                    <Play className="h-3.5 w-3.5 opacity-80" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5 opacity-80" />
+                  )
+                }
+                tooltip={physicsPaused ? 'Resume live physics' : 'Pause live physics'}
+                onClick={() => setPhysicsPaused(!physicsPaused)}
+                toggled={physicsPaused}
+              />
+              <ToolbarButton
+                icon={<Sparkles className="h-3.5 w-3.5 opacity-80" />}
+                tooltip={bubbleMode ? 'Bubble style: ON (click for Classic)' : 'Bubble style: OFF'}
+                onClick={() => setBubbleMode(!bubbleMode)}
+                toggled={bubbleMode}
+              />
+            </>
+          )}
         </FloatingBar>
       )}
 

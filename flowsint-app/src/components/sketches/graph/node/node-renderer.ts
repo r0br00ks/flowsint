@@ -259,7 +259,8 @@ const drawNodeLabel = (
   size: number,
   isHighlighted: boolean,
   forceSettings: GraphForceSettings,
-  rc: RenderContext
+  rc: RenderContext,
+  bubbleMode = false
 ) => {
   const label = truncateText(getDisplayLabel(node), 58)
   if (!label) return
@@ -272,27 +273,29 @@ const drawNodeLabel = (
   const fontSize = baseFontSize * (nodeLabelSetting / 100)
   ctx.font = `${fontSize}px Sans-Serif`
 
-  const textWidth = ctx.measureText(label).width
   const paddingX = fontSize * 0.4
   const paddingY = fontSize * 0.25
-  const bgWidth = textWidth + paddingX * 2
-  const bgHeight = fontSize + paddingY * 2
-  const borderRadius = fontSize * 0.3
-  const bgY = node.y + size / 2 + fontSize * 0.6
+  const bgY = node.y + size + fontSize * 0.45
 
-  const bgX = node.x - bgWidth / 2
-  ctx.beginPath()
-  ctx.roundRect(bgX, bgY, bgWidth, bgHeight, borderRadius)
-  ctx.fillStyle = isHighlighted ? rc.themeLabelBgHighlighted : rc.themeLabelBg
-  ctx.fill()
+  if (!bubbleMode || isHighlighted) {
+    const textWidth = ctx.measureText(label).width
+    const bgWidth = textWidth + paddingX * 2
+    const bgHeight = fontSize + paddingY * 2
+    const borderRadius = fontSize * 0.3
+    const bgX = node.x - bgWidth / 2
+    ctx.beginPath()
+    ctx.roundRect(bgX, bgY, bgWidth, bgHeight, borderRadius)
+    ctx.fillStyle = isHighlighted ? rc.themeLabelBgHighlighted : rc.themeLabelBg
+    ctx.fill()
 
-  ctx.strokeStyle = rc.themeLabelBorder
-  ctx.lineWidth = 0.1
-  ctx.stroke()
+    ctx.strokeStyle = rc.themeLabelBorder
+    ctx.lineWidth = 0.1
+    ctx.stroke()
+  }
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
-  ctx.fillStyle = isHighlighted ? rc.themeTextColor : `${rc.themeTextColor}CC`
+  ctx.fillStyle = isHighlighted ? rc.themeTextColor : `${rc.themeTextColor}DD`
 
   const metrics = ctx.measureText(label)
   const textY = bgY + paddingY + metrics.actualBoundingBoxAscent
@@ -336,6 +339,7 @@ export interface NodeRenderParams {
   highlightLinks: Set<string>
   hoverNode: string | null
   rc: RenderContext
+  bubbleMode?: boolean
 }
 
 // --- Card layout constants ---
@@ -567,7 +571,8 @@ const renderDotNode = (params: NodeRenderParams) => {
     theme,
     highlightNodes,
     hoverNode,
-    rc
+    rc,
+    bubbleMode = false
   } = params
   const size = calculateNodeSize(
     node,
@@ -597,16 +602,25 @@ const renderDotNode = (params: NodeRenderParams) => {
       : getDimmedColor(rc, baseColor)
     : baseColor
 
-  // Soft outer glow halo for High/Critical findings & CVEs so real risks stand out
-  if (isHighSeverityAlert(node) && (!rc.hasAnyHighlight || isHighlighted)) {
-    ctx.save()
-    drawNodePath(ctx, node.x, node.y, size * 1.65, shape)
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.20)'
-    ctx.fill()
-    ctx.restore()
+  // Soft outer glow halo for bubbles (stronger red glow on High/Critical findings & CVEs)
+  if (!rc.hasAnyHighlight || isHighlighted) {
+    if (isHighSeverityAlert(node)) {
+      ctx.save()
+      drawNodePath(ctx, node.x, node.y, size * 1.75, shape)
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.24)'
+      ctx.fill()
+      ctx.restore()
+    } else if (bubbleMode) {
+      ctx.save()
+      drawNodePath(ctx, node.x, node.y, size * 1.45, shape)
+      ctx.globalAlpha = isHighlighted ? 0.28 : 0.15
+      ctx.fillStyle = nodeColor
+      ctx.fill()
+      ctx.restore()
+    }
   }
 
-  const isOutlined = forceSettings.nodeOutlined?.value ?? false
+  const isOutlined = bubbleMode || (forceSettings.nodeOutlined?.value ?? false)
 
   // Draw shape (fill + stroke in one path)
   drawNodeShape(ctx, node.x, node.y, size, shape, nodeColor, isOutlined, rc)
@@ -640,7 +654,7 @@ const renderDotNode = (params: NodeRenderParams) => {
 
   // Labels
   if (showLabels) {
-    drawNodeLabel(ctx, node, size, isHighlighted, forceSettings, rc)
+    drawNodeLabel(ctx, node, size, isHighlighted, forceSettings, rc, bubbleMode)
   }
 }
 

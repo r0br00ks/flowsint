@@ -10,6 +10,8 @@ type GraphControlsStore = {
   isSelectorModeActive: boolean
   selectionMode: SelectionMode
   currentLayoutType: LayoutType
+  bubbleMode: boolean
+  physicsPaused: boolean
   zoomToFit: () => void
   zoomIn: () => void
   zoomOut: () => void
@@ -24,6 +26,8 @@ type GraphControlsStore = {
   setView: (view: 'graph' | 'table' | 'map' | 'relationships') => void
   setIsSelectorModeActive: (active: boolean) => void
   setSelectionMode: (mode: SelectionMode) => void
+  setBubbleMode: (enabled: boolean) => void
+  setPhysicsPaused: (paused: boolean) => void
 }
 
 export const useGraphControls = create<GraphControlsStore>()(
@@ -33,6 +37,8 @@ export const useGraphControls = create<GraphControlsStore>()(
       isSelectorModeActive: false,
       selectionMode: 'lasso',
       currentLayoutType: 'force',
+      bubbleMode: true,
+      physicsPaused: false,
       zoomToFit: () => {},
       zoomIn: () => {},
       zoomOut: () => {},
@@ -46,14 +52,17 @@ export const useGraphControls = create<GraphControlsStore>()(
       setCurrentLayoutType: (layoutType) => set({ currentLayoutType: layoutType }),
       setView: (view) => set({ view }),
       setIsSelectorModeActive: (active) => set({ isSelectorModeActive: active }),
-      setSelectionMode: (mode) => set({ selectionMode: mode })
+      setSelectionMode: (mode) => set({ selectionMode: mode }),
+      setBubbleMode: (enabled) => set({ bubbleMode: enabled }),
+      setPhysicsPaused: (paused) => set({ physicsPaused: paused })
     }),
     {
       name: 'graph-controls-storage',
       partialize: (state) => ({
         view: state.view,
         currentLayoutType: state.currentLayoutType,
-        selectionMode: state.selectionMode
+        selectionMode: state.selectionMode,
+        bubbleMode: state.bubbleMode
       })
     }
   )

@@ -5,5 +5,7 @@ export const scanService = {
   delete: (scan_id: string) => fetchWithAuth(`/api/scans/${scan_id}`, { method: 'DELETE' }),
   getSketchScans: (sketch_id: string) =>
     fetchWithAuth(`/api/scans/sketch/${sketch_id}`, { method: 'GET' }),
+  stopBySketchId: (sketch_id: string) =>
+    fetchWithAuth(`/api/scans/sketch/${sketch_id}/stop`, { method: 'POST' }),
   deleteAll: () => fetchWithAuth('/api/scans/all', { method: 'DELETE' })
 }

@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { v4 as uuidv4 } from 'uuid'
-import { Play, Loader2, Search, X, ChevronUp, ChevronDown } from 'lucide-react'
+import { Play, Square, Loader2, Search, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { sketchService } from '@/api/sketch-service'
+import { scanService } from '@/api/scan-service'
 import { useGraphStore } from '@/stores/graph-store'
 import { useGraphControls } from '@/stores/graph-controls-store'
 import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
@@ -28,8 +29,22 @@ export const QuickReconInput = memo(function QuickReconInput({
 
   const [value, setValue] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isStopping, setIsStopping] = useState(false)
 
   const detected = useMemo(() => detectQuickTarget(value), [value])
+
+  const handleStop = useCallback(async () => {
+    if (!sketchId || isStopping) return
+    setIsStopping(true)
+    try {
+      await scanService.stopBySketchId(sketchId)
+      toast.info('Stopping active recon — discovered nodes are kept.')
+    } catch {
+      toast.error('Could not stop active recon.')
+    } finally {
+      setIsStopping(false)
+    }
+  }, [sketchId, isStopping])
 
   const handleRun = useCallback(async () => {
     if (!sketchId || !canEdit || !detected || isSubmitting) return
@@ -106,6 +121,22 @@ export const QuickReconInput = memo(function QuickReconInput({
           <Play className="h-3 w-3" />
         )}
         Run
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => void handleStop()}
+        disabled={disabled || isStopping}
+        className="h-7 px-2 text-xs gap-1 shadow-none text-destructive hover:text-destructive"
+        title="Stop running recon on this sketch"
+      >
+        {isStopping ? (
+          <Loader2 className="h-3 w-3 animate-spin" />
+        ) : (
+          <Square className="h-3 w-3 fill-current" />
+        )}
+        Stop
       </Button>
     </form>
   )

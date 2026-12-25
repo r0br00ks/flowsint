@@ -80,6 +80,9 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
 
   const isSelectorModeActive = useGraphControls((s) => s.isSelectorModeActive)
   const selectionMode = useGraphControls((s) => s.selectionMode)
+  const bubbleMode = useGraphControls((s) => s.bubbleMode)
+  const physicsPaused = useGraphControls((s) => s.physicsPaused)
+  const livePhysics = (allowForces || bubbleMode) && !physicsPaused
   const nodeColors = useNodesDisplaySettings((s) => s.colors)
   const customIcons = useNodesDisplaySettings((s) => s.customIcons)
   const setActions = useGraphControls((s) => s.setActions)
@@ -458,7 +461,8 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
         highlightNodes,
         highlightLinks,
         hoverNode,
-        rc
+        rc,
+        bubbleMode
       })
     },
     [
@@ -471,7 +475,8 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
       highlightNodes,
       highlightLinks,
       hoverNode,
-      getOrCreateRC
+      getOrCreateRC,
+      bubbleMode
     ]
   )
 
@@ -562,11 +567,11 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
         nodeCanvasObject={renderNodeCallback}
         onNodeDragEnd={wrappedHandleNodeDragEnd}
         onEngineStop={handleEngineStop}
-        cooldownTicks={allowForces ? forceSettings.cooldownTicks.value : 0}
+        cooldownTicks={livePhysics ? Math.max(250, forceSettings.cooldownTicks.value) : 0}
         cooldownTime={forceSettings.cooldownTime.value}
-        d3AlphaDecay={forceSettings.d3AlphaDecay.value}
+        d3AlphaDecay={livePhysics ? 0.018 : forceSettings.d3AlphaDecay.value}
         d3AlphaMin={forceSettings.d3AlphaMin.value}
-        d3VelocityDecay={forceSettings.d3VelocityDecay.value}
+        d3VelocityDecay={livePhysics ? 0.16 : forceSettings.d3VelocityDecay.value}
         dagLevelDistance={forceSettings.dagLevelDistance.value}
         backgroundColor={backgroundColor}
         linkCanvasObject={renderLinkCallback}

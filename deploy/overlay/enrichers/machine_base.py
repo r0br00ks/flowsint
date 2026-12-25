@@ -13,7 +13,9 @@ enrichers (nmap, wafw00f) are never in a machine's lists; they only run when som
 import asyncio
 import ipaddress
 import json
+import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from flowsint_core.core.logger import Logger
@@ -132,8 +134,29 @@ class MachineEnricher(ParamsEnricher):
     def _key(obj: Any) -> str:
         return type(obj).__name__ + json.dumps(obj.model_dump(mode="json", exclude={"nodeLabel"}), sort_keys=True, default=str)
 
-    async def _run_step(self, sem: asyncio.Semaphore, name: str, item: Any) -> Tuple[str, Any, List[Any]]:
+    def _stop_requested(self, started_at: float) -> bool:
+        """Check whether the user clicked Stop for this sketch after this machine started."""
+        url = os.environ.get("REDIS_URL")
+        if not url or not self.sketch_id:
+            return False
+        try:
+            import redis
+
+            r = redis.from_url(url, socket_connect_timeout=1, socket_timeout=1)
+            raw = r.get(f"flowsint:stop:{self.sketch_id}")
+            if raw is None:
+                return False
+            val = raw.decode() if isinstance(raw, bytes) else str(raw)
+            return float(val) >= started_at
+        except Exception:
+            return False
+
+    async def _run_step(self, sem: asyncio.Semaphore, name: str, item: Any, started_at: float = 0.0) -> Tuple[str, Any, List[Any]]:
+        if started_at and self._stop_requested(started_at):
+            return name, item, []
         async with sem:
+            if started_at and self._stop_requested(started_at):
+                return name, item, []
             try:
                 sub = ENRICHER_REGISTRY.get_enricher(name, self.sketch_id, self.scan_id, vault=self.vault, params=dict(self.step_params().get(name, {})))
                 raw = await asyncio.wait_for(sub.execute([item.model_dump(mode="json")]), timeout=self.STEP_TIMEOUT)
@@ -165,20 +188,27 @@ class MachineEnricher(ParamsEnricher):
         visited = {self._key(root)}
         done_tasks = set()
         frontier: List[Tuple[Any, List[str]]] = [(root, self.root_steps())]
+        started_at = time.time()
         stats = {"steps": 0, "entities": 0, "skipped_cdn": 0, "levels": 0}
         for depth in range(max_depth):
+            if self._stop_requested(started_at):
+                stats["stopped"] = True
+                break
             tasks = []
             for item, names in frontier:
                 for n in names:
                     tk = (n, self._key(item))
                     if tk not in done_tasks:
                         done_tasks.add(tk)
-                        tasks.append(self._run_step(sem, n, item))
+                        tasks.append(self._run_step(sem, n, item, started_at))
             if not tasks:
                 break
             stats["levels"] = depth + 1
             results = await asyncio.gather(*tasks)
             stats["steps"] += len(results)
+            if self._stop_requested(started_at):
+                stats["stopped"] = True
+                break
             candidates: Dict[str, List[Any]] = {}
             for name, item, outs in results:
                 if name in NO_FOLLOW:
