@@ -11,7 +11,6 @@ services:
       context: .
       dockerfile: Dockerfile
     image: kali-arsenal:latest
-    container_name: kali-arsenal
     restart: unless-stopped
     volumes:
       - /opt/kali-arsenal/custom-tools:/opt/custom-tools
