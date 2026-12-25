@@ -65,6 +65,12 @@ export function PivotVectorList({
   const [gapResults, setGapResults] = useState<Record<string, ToolRequestResponse>>({})
   const [gapErrors, setGapErrors] = useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [expandedDescs, setExpandedDescs] = useState<Record<string, boolean>>({})
+
+  const toggleDesc = (e: React.MouseEvent, name: string) => {
+    e.stopPropagation()
+    setExpandedDescs((prev) => ({ ...prev, [name]: !prev[name] }))
+  }
 
   const toggleVector = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -317,31 +323,43 @@ export function PivotVectorList({
                 {group.enrichers.map((enricher) => {
                   const active = isActiveEnricher(enricher)
                   const isSelected = selectedEnricherName === enricher.name
+                  const desc = enricher.description || ''
+                  const isLongDesc = desc.length > 90
+                  const isDescExpanded = !!expandedDescs[enricher.name]
                   return (
-                    <button
+                    <div
                       key={enricher.name}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={(e) => onSelectOrLaunch(e, enricher)}
-                      className={`w-full flex items-center gap-2 p-1.5 rounded-md text-left transition-colors ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onSelectOrLaunch(e as unknown as React.MouseEvent, enricher)
+                        }
+                      }}
+                      className={`w-full flex items-start gap-2 p-1.5 rounded-md text-left transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-primary/10 border border-primary/50'
                           : 'hover:bg-muted'
                       }`}
                     >
-                      {mode === 'sheet' ? (
-                        <RadioGroupItem value={enricher.name} id={enricher.name} />
-                      ) : (
-                        <Zap className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      )}
+                      <div className="pt-0.5 shrink-0">
+                        {mode === 'sheet' ? (
+                          <RadioGroupItem value={enricher.name} id={enricher.name} />
+                        ) : (
+                          <Zap className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                      </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="text-xs font-medium flex items-center gap-1 truncate">
+                        <div className="text-xs font-medium flex flex-wrap items-center gap-1">
                           {enricher.wobblyType ? (
                             <BadgeAlert className="h-3 w-3 text-orange-400 shrink-0" />
                           ) : (
                             <BadgeCheck className="h-3 w-3 text-green-400 shrink-0" />
                           )}
-                          <span className="truncate">{enricher.name}</span>
+                          <span className="break-all">{enricher.name}</span>
                           {active ? (
                             <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-0.5 shrink-0">
                               <ShieldAlert className="h-2.5 w-2.5" />
@@ -358,14 +376,29 @@ export function PivotVectorList({
                             </span>
                           ) : null}
                         </div>
-                        {enricher.description && (
-                          <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                            {enricher.description}
-                          </p>
+                        {desc && (
+                          <div className="mt-0.5">
+                            <p
+                              className={`text-[11px] leading-snug text-muted-foreground whitespace-normal break-words ${
+                                isLongDesc && !isDescExpanded ? 'line-clamp-2' : ''
+                              }`}
+                            >
+                              {desc}
+                            </p>
+                            {isLongDesc && (
+                              <button
+                                type="button"
+                                onClick={(e) => toggleDesc(e, enricher.name)}
+                                className="text-[10px] font-medium text-primary/80 hover:text-primary hover:underline mt-0.5"
+                              >
+                                {isDescExpanded ? 'Show less' : 'Read more'}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      {enricher.description && (
+                      {desc && (
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span
@@ -375,12 +408,12 @@ export function PivotVectorList({
                               <Info className="h-3.5 w-3.5" />
                             </span>
                           </TooltipTrigger>
-                          <TooltipContent side="left" className="max-w-xs text-xs">
-                            {enricher.description}
+                          <TooltipContent side="left" className="max-w-xs text-xs whitespace-normal break-words">
+                            {desc}
                           </TooltipContent>
                         </Tooltip>
                       )}
-                    </button>
+                    </div>
                   )
                 })}
               </div>
