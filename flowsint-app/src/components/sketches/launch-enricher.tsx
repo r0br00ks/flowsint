@@ -254,6 +254,7 @@ const LaunchEnricherOrFlowPanel = memo(
                       <PivotVectorList
                         enrichers={filteredEnrichers}
                         nodeType={type}
+                        sketchId={sketch_id}
                         searchQuery={enrichersSearchQuery}
                         mode="sheet"
                         selectedEnricherName={

@@ -272,6 +272,8 @@ export default function ContextMenu({
                 <PivotVectorList
                   enrichers={filteredEnrichers}
                   nodeType={node.nodeType}
+                  nodeLabel={node.nodeLabel}
+                  sketchId={sketchId}
                   searchQuery={enrichersSearchQuery}
                   mode="context-menu"
                   onSelectOrLaunch={handleEnricherClick}

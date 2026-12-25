@@ -1,0 +1,23 @@
+# Shared Kali Arsenal service on Dockerfarm (dockerops).
+# Usage:
+#   docker compose -f deploy/kali-arsenal/docker-compose.yml up -d --build
+#   docker exec kali-arsenal searchsploit --json nginx
+#   docker exec kali-arsenal dnstwist --registered --format json example.com
+name: kali-arsenal
+
+services:
+  kali-arsenal:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kali-arsenal:latest
+    container_name: kali-arsenal
+    restart: unless-stopped
+    volumes:
+      - /opt/kali-arsenal/custom-tools:/opt/custom-tools
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        limits:
+          memory: 4g
