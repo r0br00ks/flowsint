@@ -328,6 +328,7 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
     handleBackgroundRightClick,
     handleNodeDragEnd
   } = useGraphEvents({
+    sketchId,
     onNodeClick,
     onNodeRightClick,
     onEdgeRightClick,

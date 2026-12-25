@@ -1,13 +1,14 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { v4 as uuidv4 } from 'uuid'
-import { Play, Loader2 } from 'lucide-react'
+import { Play, Loader2, Search, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { sketchService } from '@/api/sketch-service'
 import { useGraphStore } from '@/stores/graph-store'
+import { useGraphControls } from '@/stores/graph-controls-store'
 import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
 import { usePermissions } from '@/hooks/use-can'
 import { detectQuickTarget } from '@/lib/quick-recon'
@@ -207,6 +208,156 @@ export const QuickTypeFilterPills = memo(function QuickTypeFilterPills() {
           </button>
         )
       })}
+    </div>
+  )
+})
+
+export const QuickNodeSearch = memo(function QuickNodeSearch() {
+  const nodes = useGraphStore((s) => s.nodes)
+  const setCurrentNodeId = useGraphStore((s) => s.setCurrentNodeId)
+  const setHighlightedNodes = useGraphStore((s) => s.setHighlightedNodes)
+  const centerOnNode = useGraphControls((s) => s.centerOnNode)
+
+  const [query, setQuery] = useState('')
+  const [matchIdx, setMatchIdx] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return nodes.filter((n) => {
+      if (n.nodeLabel?.toLowerCase().includes(q)) return true
+      if (n.nodeType?.toLowerCase().includes(q)) return true
+      if (n.nodeProperties) {
+        for (const v of Object.values(n.nodeProperties)) {
+          if (typeof v === 'string' && v.toLowerCase().includes(q)) return true
+        }
+      }
+      return false
+    })
+  }, [nodes, query])
+
+  const focusMatch = useCallback(
+    (node: GraphNode | undefined) => {
+      if (!node) return
+      setCurrentNodeId(node.id)
+      if (typeof node.x === 'number' && typeof node.y === 'number') {
+        centerOnNode(node.x, node.y)
+      }
+    },
+    [setCurrentNodeId, centerOnNode]
+  )
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setHighlightedNodes([])
+      setMatchIdx(0)
+      return
+    }
+    setHighlightedNodes(matches.map((m) => m.id))
+    const safeIdx = matches.length > 0 ? Math.min(matchIdx, matches.length - 1) : 0
+    if (safeIdx !== matchIdx) setMatchIdx(safeIdx)
+    if (matches[safeIdx]) {
+      focusMatch(matches[safeIdx])
+    }
+  }, [query, matches, matchIdx, setHighlightedNodes, focusMatch])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
+        return
+      }
+      e.preventDefault()
+      inputRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const stepMatch = useCallback(
+    (delta: number) => {
+      if (matches.length === 0) return
+      const next = (matchIdx + delta + matches.length) % matches.length
+      setMatchIdx(next)
+      focusMatch(matches[next])
+    },
+    [matches, matchIdx, focusMatch]
+  )
+
+  const handleClear = useCallback(() => {
+    setQuery('')
+    setMatchIdx(0)
+    setHighlightedNodes([])
+  }, [setHighlightedNodes])
+
+  if (nodes.length === 0) return null
+
+  return (
+    <div className="absolute top-3 left-3 z-40 flex items-center gap-1 rounded-lg border bg-card/95 backdrop-blur-xs px-2 py-1">
+      <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+      <Input
+        ref={inputRef}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setMatchIdx(0)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            stepMatch(e.shiftKey ? -1 : 1)
+          } else if (e.key === 'Escape') {
+            handleClear()
+            inputRef.current?.blur()
+          }
+        }}
+        placeholder="Search nodes..."
+        className="h-6 w-36 md:w-44 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
+      />
+      {!query ? (
+        <kbd className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+          /
+        </kbd>
+      ) : (
+        <div className="flex items-center gap-0.5">
+          <span className="text-[10px] text-muted-foreground tabular-nums px-1">
+            {matches.length > 0 ? `${matchIdx + 1}/${matches.length}` : '0'}
+          </span>
+          {matches.length > 1 && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5"
+                onClick={() => stepMatch(-1)}
+              >
+                <ChevronUp className="h-3 w-3" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5"
+                onClick={() => stepMatch(1)}
+              >
+                <ChevronDown className="h-3 w-3" />
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-5 w-5"
+            onClick={handleClear}
+          >
+            <X className="h-3 w-3" />
+          </Button>
+        </div>
+      )}
     </div>
   )
 })

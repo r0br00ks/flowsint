@@ -1,8 +1,11 @@
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { GraphNode, GraphEdge, type GraphViewerRef } from '@/types'
 import type { GraphData } from '../utils/types'
+import { getMachineForNodeType } from '@/lib/quick-recon'
+import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
 
 interface UseGraphEventsParams {
+  sketchId?: string
   onNodeClick?: (node: GraphNode, event: MouseEvent) => void
   onNodeRightClick?: (node: GraphNode, event: MouseEvent) => void
   onEdgeRightClick?: (edge: GraphEdge, event: MouseEvent) => void
@@ -19,6 +22,7 @@ interface UseGraphEventsParams {
 }
 
 export const useGraphEvents = ({
+  sketchId,
   onNodeClick,
   onNodeRightClick,
   onEdgeRightClick,
@@ -33,8 +37,28 @@ export const useGraphEvents = ({
   clearSelectedEdges,
   saveAllNodePositions
 }: UseGraphEventsParams) => {
+  const { launchEnricher } = useLaunchEnricher()
+  const lastClickRef = useRef<{ id: string; time: number } | null>(null)
+
   const handleNodeClick = useCallback(
     (node: GraphNode, event: MouseEvent) => {
+      const now = Date.now()
+      const isDoubleClick =
+        lastClickRef.current &&
+        lastClickRef.current.id === node.id &&
+        now - lastClickRef.current.time < 350
+
+      if (isDoubleClick && sketchId) {
+        lastClickRef.current = null
+        const machine = getMachineForNodeType(node.nodeType)
+        if (machine) {
+          void launchEnricher([node.id], machine, sketchId)
+          return
+        }
+      } else {
+        lastClickRef.current = { id: node.id, time: now }
+      }
+
       onNodeClick?.(node, event)
 
       const isMultiSelect = event.ctrlKey || event.shiftKey
@@ -47,7 +71,7 @@ export const useGraphEvents = ({
         }, 100)
       }
     },
-    [onNodeClick, autoZoomOnCurrentNode, autoZoomOnNode, graphRef]
+    [sketchId, launchEnricher, onNodeClick, autoZoomOnCurrentNode, autoZoomOnNode, graphRef]
   )
 
   const handleNodeRightClick = useCallback(

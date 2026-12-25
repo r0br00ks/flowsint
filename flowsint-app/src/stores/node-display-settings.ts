@@ -42,6 +42,11 @@ export type ItemType =
   | 'webtracker'
   | 'weapon'
   | 'whois'
+  | 'finding'
+  | 'cve'
+  | 'technology'
+  | 'legalentity'
+  | 'openport'
   | 'custom'
 
 export const ITEM_TYPES: ItemType[] = [
@@ -84,6 +89,11 @@ export const ITEM_TYPES: ItemType[] = [
   'webtracker',
   'weapon',
   'whois',
+  'finding',
+  'cve',
+  'technology',
+  'legalentity',
+  'openport',
   'custom'
 ]
 
@@ -128,6 +138,11 @@ export const TYPE_TO_ICON: Record<string, keyof typeof LucideIcons> = {
   webtracker: 'Target',
   weapon: 'Sword',
   whois: 'Info',
+  finding: 'AlertTriangle',
+  cve: 'ShieldAlert',
+  technology: 'Cpu',
+  legalentity: 'Building2',
+  openport: 'Plug',
   default: 'FileQuestion',
   custom: 'Cog'
 }
@@ -172,6 +187,11 @@ const DEFAULT_COLORS: Record<ItemType, string> = {
   webtracker: '#C7BF50', // jaune doux
   weapon: '#E98973', // corail brun
   whois: '#9B6F9B', // violet doux
+  finding: '#EF4444', // alert red
+  cve: '#F43F5E', // critical rose
+  technology: '#06B6D4', // cyan
+  legalentity: '#818CF8', // indigo
+  openport: '#F59E0B', // amber
   custom: '#9B6F9B'
 }
 
@@ -273,7 +293,16 @@ export const useNodesDisplaySettings = create<NodesDisplaySettingsState>()(
       }
     }),
     {
-      name: 'nodes-display-settings'
+      name: 'nodes-display-settings',
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState as Partial<NodesDisplaySettingsState>) || {}
+        return {
+          ...currentState,
+          ...persisted,
+          colors: { ...DEFAULT_COLORS, ...(persisted.colors || {}) },
+          customIcons: { ...TYPE_TO_ICON, ...(persisted.customIcons || {}) }
+        }
+      }
     }
   )
 )

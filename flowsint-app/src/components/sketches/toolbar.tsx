@@ -38,7 +38,7 @@ import { sketchService } from '@/api/sketch-service'
 import { useParams } from '@tanstack/react-router'
 import { exportToPNG } from './graph/utils/export-to-png'
 import { PathFinder } from './graph/actions/path-finder'
-import { QuickReconInput, QuickTypeFilterPills } from './quick-recon-bar'
+import { QuickReconInput, QuickTypeFilterPills, QuickNodeSearch } from './quick-recon-bar'
 
 // Tooltip wrapper component to avoid repetition
 export const ToolbarButton = memo(function ToolbarButton({
@@ -373,6 +373,7 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
         </Filters>
       </FloatingBar>
 
+      {view === 'graph' && <QuickNodeSearch />}
       {view === 'graph' && <QuickTypeFilterPills />}
 
       {/* Top right: Status, Export, Reload */}
