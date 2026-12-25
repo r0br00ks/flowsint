@@ -16,6 +16,7 @@ from flowsint_types.cve import Cve
 from flowsint_types.domain import Domain
 from flowsint_types.email import Email
 from flowsint_types.finding import Finding
+from flowsint_types.image import Image
 from flowsint_types.individual import Individual
 from flowsint_types.ip import Ip
 from flowsint_types.organization import Organization
@@ -24,7 +25,22 @@ from flowsint_types.username import Username
 from flowsint_types.wallet import CryptoWallet
 from flowsint_types.website import Website
 
-SKIP_WORDS = ("_llm", "dummy", "spiderfoot", "dehashed", "whois_history", "domain_to_history", "socials_maigret", "socials_sherlock", "xalgorix")
+SKIP_WORDS = (
+    "_llm",
+    "_gemini",
+    "dummy",
+    "spiderfoot",
+    "dehashed",
+    "whois_history",
+    "domain_to_history",
+    "socials_maigret",
+    "socials_sherlock",
+    "xalgorix",
+    "subdomains_common",
+    "_otx",
+    "_shodan",
+    "_github_",
+)
 # ip_to_ports is a naabu port scan (active, though upstream does not mark it so); cidr_to_ips would fan a network range out
 # into unrelated addresses; the crawler follows links across a whole site.
 SKIP_NAMES = {"n8n_connector", "ip_to_ports", "cidr_to_ips", "website_to_crawler"}
@@ -329,6 +345,28 @@ class RunAllFinding(_RunAll):
     @classmethod
     def key(cls) -> str:
         return "finding_id"
+
+
+@flowsint_enricher
+class RunAllImage(_RunAll):
+    """[Machine] Free Visual OSINT (2 layers): extracts EXIF/GPS metadata from an Image and pivots on any discovered Locations or entities (Free only; Gemini Vision stays opt-in)."""
+
+    InputType = Image
+    OutputType = Image
+    ROOT_TYPE = "Image"
+    DEFAULT_DEPTH = "2"
+
+    @classmethod
+    def name(cls) -> str:
+        return "machine_run_all_image"
+
+    @classmethod
+    def category(cls) -> str:
+        return "Image"
+
+    @classmethod
+    def key(cls) -> str:
+        return "url"
 
 
 InputType = RunAllDomain.InputType

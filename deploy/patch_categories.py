@@ -10,7 +10,7 @@ import pathlib
 import sys
 
 ANCHOR = '                    ("Weapon", "name", "weapon"),\n'
-EXTRA = (("Cve", "cve_id"), ("Finding", "title"), ("Technology", "name"), ("LegalEntity", "lei"), ("Breach", "name"))
+EXTRA = (("Cve", "cve_id"), ("Finding", "title"), ("Technology", "name"), ("LegalEntity", "lei"), ("Breach", "name"), ("Image", "url"))
 
 
 def _require(condition: bool, message: str) -> None:

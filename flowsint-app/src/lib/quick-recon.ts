@@ -1,6 +1,7 @@
 export type QuickTargetType =
   | 'domain'
   | 'website'
+  | 'image'
   | 'ip'
   | 'email'
   | 'username'
@@ -18,13 +19,14 @@ export interface QuickReconTarget {
   label: string
   properties: Record<string, string | number>
   machine: string
-  depth: '2' | '4'
+  depth: '2'
 }
 
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/
 const IPV6_RE = /^[0-9a-f:]+:[0-9a-f:]+$/i
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const URL_RE = /^https?:\/\/\S+$/i
+const IMAGE_URL_RE = /^https?:\/\/\S+\.(?:jpe?g|png|webp|gif|bmp|tiff?)(?:\?\S*)?$/i
 const DOMAIN_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i
 const CVE_RE = /^CVE-\d{4}-\d{4,7}$/i
@@ -36,18 +38,21 @@ const PHONE_RE = /^\+?[0-9][0-9\s().-]{6,18}[0-9]$/
 
 function buildTarget(type: QuickTargetType, raw: string): QuickReconTarget {
   const s = raw.trim()
+  // Quick Recon bar ALWAYS stops at 2 layers (fast Free discovery). Deep pivoting happens when you click a node.
   switch (type) {
     case 'email': {
       const email = s.toLowerCase()
-      return { nodeType: 'email', label: email, properties: { email }, machine: 'machine_run_all_email', depth: '4' }
+      return { nodeType: 'email', label: email, properties: { email }, machine: 'machine_run_all_email', depth: '2' }
     }
+    case 'image':
+      return { nodeType: 'image', label: s, properties: { url: s }, machine: 'machine_run_all_image', depth: '2' }
     case 'website':
-      return { nodeType: 'website', label: s, properties: { url: s }, machine: 'machine_run_all_website', depth: '4' }
+      return { nodeType: 'website', label: s, properties: { url: s }, machine: 'machine_run_all_website', depth: '2' }
     case 'ip':
-      return { nodeType: 'ip', label: s, properties: { address: s }, machine: 'machine_run_all_ip', depth: '4' }
+      return { nodeType: 'ip', label: s, properties: { address: s }, machine: 'machine_run_all_ip', depth: '2' }
     case 'domain': {
       const domain = s.replace(/\/+$/, '').toLowerCase()
-      return { nodeType: 'domain', label: domain, properties: { domain }, machine: 'machine_run_all_domain', depth: '4' }
+      return { nodeType: 'domain', label: domain, properties: { domain }, machine: 'machine_run_all_domain', depth: '2' }
     }
     case 'cryptowallet':
       return {
@@ -55,11 +60,11 @@ function buildTarget(type: QuickTargetType, raw: string): QuickReconTarget {
         label: s,
         properties: { address: s },
         machine: 'machine_run_all_cryptowallet',
-        depth: '4'
+        depth: '2'
       }
     case 'cve': {
       const cve = s.toUpperCase()
-      return { nodeType: 'cve', label: cve, properties: { cve_id: cve }, machine: 'machine_run_all_cve', depth: '4' }
+      return { nodeType: 'cve', label: cve, properties: { cve_id: cve }, machine: 'machine_run_all_cve', depth: '2' }
     }
     case 'asn': {
       const m = ASN_RE.exec(s)
@@ -70,11 +75,11 @@ function buildTarget(type: QuickTargetType, raw: string): QuickReconTarget {
         label,
         properties: { number: num, asn_str: label },
         machine: 'machine_run_all_asn',
-        depth: '4'
+        depth: '2'
       }
     }
     case 'phone':
-      return { nodeType: 'phone', label: s, properties: { number: s }, machine: 'machine_run_all_phone', depth: '4' }
+      return { nodeType: 'phone', label: s, properties: { number: s }, machine: 'machine_run_all_phone', depth: '2' }
     case 'username': {
       const val = s.replace(/^@+/, '')
       return {
@@ -82,7 +87,7 @@ function buildTarget(type: QuickTargetType, raw: string): QuickReconTarget {
         label: val,
         properties: { value: val },
         machine: 'machine_run_all_username',
-        depth: '4'
+        depth: '2'
       }
     }
     case 'individual': {
@@ -123,6 +128,7 @@ export function detectQuickTarget(
   }
 
   if (EMAIL_RE.test(s)) return buildTarget('email', s)
+  if (IMAGE_URL_RE.test(s)) return buildTarget('image', s)
   if (URL_RE.test(s)) return buildTarget('website', s)
   if (IPV4_RE.test(s) || (s.includes(':') && !/\s/.test(s) && IPV6_RE.test(s))) {
     return buildTarget('ip', s)
@@ -151,6 +157,7 @@ export function detectQuickTarget(
 const MACHINE_BY_TYPE: Record<string, string> = {
   domain: 'machine_run_all_domain',
   website: 'machine_run_all_website',
+  image: 'machine_run_all_image',
   ip: 'machine_run_all_ip',
   email: 'machine_run_all_email',
   username: 'machine_run_all_username',

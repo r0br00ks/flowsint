@@ -1,6 +1,6 @@
 import type { Enricher } from '@/types'
 
-export type EntityFamily = 'infra' | 'finding' | 'identity' | 'corporate' | 'crypto'
+export type EntityFamily = 'infra' | 'finding' | 'identity' | 'corporate' | 'crypto' | 'media'
 
 export interface VectorDefinition {
   id: string
@@ -47,9 +47,12 @@ const CRYPTO_TYPES = new Set([
   'cryptonft'
 ])
 
+const MEDIA_TYPES = new Set(['image', 'document', 'file'])
+
 export function getEntityFamily(nodeType: string | null | undefined): EntityFamily {
   const t = (nodeType || '').toLowerCase()
   if (t === 'finding') return 'finding'
+  if (MEDIA_TYPES.has(t)) return 'media'
   if (IDENTITY_TYPES.has(t)) return 'identity'
   if (CORPORATE_TYPES.has(t)) return 'corporate'
   if (CRYPTO_TYPES.has(t)) return 'crypto'
@@ -62,7 +65,8 @@ export const FAMILY_LABELS: Record<EntityFamily, string> = {
   finding: 'Finding Pivot Vectors',
   identity: 'Identity OSINT (TA0043.004)',
   corporate: 'Corporate Intel (TA0043.007)',
-  crypto: 'Financial & On-Chain (TA0042)'
+  crypto: 'Financial & On-Chain (TA0042)',
+  media: 'Visual / Media OSINT'
 }
 
 export const VECTORS_BY_FAMILY: Record<EntityFamily, VectorDefinition[]> = {
@@ -248,6 +252,47 @@ export const VECTORS_BY_FAMILY: Record<EntityFamily, VectorDefinition[]> = {
       label: 'Entity Extraction',
       description: 'Extract embedded entities from node properties.'
     }
+  ],
+  media: [
+    {
+      id: 'machines',
+      code: 'AUTO',
+      label: '1-Click Free Discovery',
+      description: 'Run all free passive visual/metadata enrichers on this image.',
+      defaultExpanded: true
+    },
+    {
+      id: 'media_forensics',
+      code: 'EXIF',
+      label: 'Metadata & Forensics (Free)',
+      description: 'Extract EXIF camera/device info, capture timestamps, SHA-256 & GPS coordinates.',
+      defaultExpanded: true
+    },
+    {
+      id: 'media_geo',
+      code: 'AI',
+      label: 'AI Visual Geolocation (Paid / Gemini)',
+      description: 'Gemini Vision + Search Grounding to geolocate landmarks, storefronts & street signs.',
+      defaultExpanded: true
+    },
+    {
+      id: 'media_reverse',
+      code: 'OSINT',
+      label: 'Reverse Image Sightings',
+      description: 'Find public web pages & social profiles where this photo appears (Google Lens / TinEye).'
+    },
+    {
+      id: 'media_colab',
+      code: 'GPU',
+      label: 'Colab GPU (Upscale / GeoCLIP)',
+      description: 'Optional free Colab GPU worker for blurry sign upscaling & neural geolocalization.'
+    },
+    {
+      id: 'triage',
+      code: 'OPS',
+      label: 'Entity Extraction',
+      description: 'Extract embedded entities from image metadata/notes.'
+    }
   ]
 }
 
@@ -407,7 +452,12 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   // Crypto
   cryptowallet_to_bitcoin_transactions: 'crypto_flow',
   cryptowallet_to_transactions: 'crypto_flow',
-  cryptowallet_to_nfts: 'crypto_flow'
+  cryptowallet_to_nfts: 'crypto_flow',
+
+  // Visual / Media OSINT
+  machine_run_all_image: 'machines',
+  image_to_exif: 'media_forensics',
+  image_to_geolocate_gemini: 'media_geo'
 }
 
 export function isActiveEnricher(enricher: Enricher): boolean {

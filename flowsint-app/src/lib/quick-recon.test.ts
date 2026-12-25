@@ -2,55 +2,60 @@ import { describe, it, expect } from 'vitest'
 import { detectQuickTarget, getMachineForNodeType } from './quick-recon'
 
 describe('detectQuickTarget', () => {
-  it('auto-detects specific targets (deep depth 4) and broad org discovery (depth 2)', () => {
+  it('auto-detects targets with fast L2 discovery and direct image URLs', () => {
     expect(detectQuickTarget('trupanion.com')).toMatchObject({
       nodeType: 'domain',
       label: 'trupanion.com',
       machine: 'machine_run_all_domain',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('https://trupanion.com/plans')).toMatchObject({
       nodeType: 'website',
       machine: 'machine_run_all_website',
-      depth: '4'
+      depth: '2'
+    })
+    expect(detectQuickTarget('https://example.com/street-photo.jpg')).toMatchObject({
+      nodeType: 'image',
+      machine: 'machine_run_all_image',
+      depth: '2'
     })
     expect(detectQuickTarget('104.18.128.44')).toMatchObject({
       nodeType: 'ip',
       machine: 'machine_run_all_ip',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('Security@Trupanion.com')).toMatchObject({
       nodeType: 'email',
       label: 'security@trupanion.com',
       machine: 'machine_run_all_email',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh')).toMatchObject({
       nodeType: 'cryptowallet',
       machine: 'machine_run_all_cryptowallet',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('0x742d35Cc6634C0532925a3b844Bc454e4438f44e')).toMatchObject({
       nodeType: 'cryptowallet',
       machine: 'machine_run_all_cryptowallet',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('CVE-2024-12345')).toMatchObject({
       nodeType: 'cve',
       machine: 'machine_run_all_cve',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('AS13335')).toMatchObject({
       nodeType: 'asn',
       label: 'AS13335',
       machine: 'machine_run_all_asn',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('@r0br00ks')).toMatchObject({
       nodeType: 'username',
       label: 'r0br00ks',
       machine: 'machine_run_all_username',
-      depth: '4'
+      depth: '2'
     })
     expect(detectQuickTarget('Techbrooks')).toMatchObject({
       nodeType: 'organization',

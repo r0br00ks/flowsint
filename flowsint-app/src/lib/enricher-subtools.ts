@@ -12,7 +12,7 @@ export interface EnricherSubToolConfig {
   tools: SubToolDef[]
 }
 
-const STORAGE_KEY = 'flowsint:subtool-prefs:v1'
+const STORAGE_KEY = 'flowsint:subtool-prefs:v2'
 
 export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
   machine_domain_recon: {
@@ -35,9 +35,9 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
       { id: 'domain_to_blacklist_abusebox', label: 'AbuseBox DNSBL Check', cost: 'free', defaultEnabled: true },
       { id: 'domain_to_wayback_urls', label: 'Wayback Archived URLs', cost: 'free', defaultEnabled: true },
       { id: 'domain_to_emails_pgp', label: 'PGP Keyserver Emails', cost: 'free', defaultEnabled: true },
-      { id: 'domain_to_github_code', label: 'GitHub Code Mentions', cost: 'credit', defaultEnabled: true },
-      { id: 'ip_to_ports_shodan', label: 'Shodan IP Ports & Banners', cost: 'credit', defaultEnabled: true },
-      { id: 'domain_to_otx', label: 'AlienVault OTX Threat Intel', cost: 'slow', defaultEnabled: true }
+      { id: 'domain_to_github_code', label: 'GitHub Code Mentions', cost: 'credit', defaultEnabled: false },
+      { id: 'ip_to_ports_shodan', label: 'Shodan IP Ports & Banners', cost: 'credit', defaultEnabled: false },
+      { id: 'domain_to_otx', label: 'AlienVault OTX Threat Intel', cost: 'slow', defaultEnabled: false }
     ]
   },
   machine_website_recon: {
@@ -49,9 +49,9 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
       { id: 'website_to_technologies_whatweb', label: 'WhatWeb Tech Stack', cost: 'free', defaultEnabled: true },
       { id: 'website_to_emails', label: 'Extract Page Emails', cost: 'free', defaultEnabled: true },
       { id: 'website_to_wallets', label: 'Extract Page Crypto Wallets', cost: 'free', defaultEnabled: true },
-      { id: 'domain_to_github_code', label: 'GitHub Code Mentions', cost: 'credit', defaultEnabled: true },
-      { id: 'ip_to_ports_shodan', label: 'Shodan IP Ports', cost: 'credit', defaultEnabled: true },
-      { id: 'domain_to_otx', label: 'AlienVault OTX', cost: 'slow', defaultEnabled: true }
+      { id: 'domain_to_github_code', label: 'GitHub Code Mentions', cost: 'credit', defaultEnabled: false },
+      { id: 'ip_to_ports_shodan', label: 'Shodan IP Ports', cost: 'credit', defaultEnabled: false },
+      { id: 'domain_to_otx', label: 'AlienVault OTX', cost: 'slow', defaultEnabled: false }
     ]
   },
   machine_ip_recon: {
@@ -66,8 +66,8 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
       { id: 'ip_to_geo_ipwhois', label: 'ipwho.is Geolocation', cost: 'free', defaultEnabled: true },
       { id: 'ip_to_blacklist_abusebox', label: 'AbuseBox DNSBL', cost: 'free', defaultEnabled: true },
       { id: 'ip_to_greynoise', label: 'GreyNoise Community', cost: 'free', defaultEnabled: true },
-      { id: 'ip_to_ports_shodan', label: 'Shodan Paid API Ports', cost: 'credit', defaultEnabled: true },
-      { id: 'ip_to_otx', label: 'AlienVault OTX', cost: 'slow', defaultEnabled: true }
+      { id: 'ip_to_ports_shodan', label: 'Shodan Paid API Ports', cost: 'credit', defaultEnabled: false },
+      { id: 'ip_to_otx', label: 'AlienVault OTX', cost: 'slow', defaultEnabled: false }
     ]
   },
   machine_email_recon: {
@@ -76,7 +76,7 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
       { id: 'email_to_domain', label: 'Extract Email Domain', cost: 'free', defaultEnabled: true },
       { id: 'email_to_gravatar', label: 'Gravatar Profile', cost: 'free', defaultEnabled: true },
       { id: 'email_to_pgp_identities', label: 'PGP Keyserver Identities', cost: 'free', defaultEnabled: true },
-      { id: 'email_to_github_accounts', label: 'GitHub Account Lookup', cost: 'credit', defaultEnabled: true },
+      { id: 'email_to_github_accounts', label: 'GitHub Account Lookup', cost: 'credit', defaultEnabled: false },
       { id: 'email_to_device_hudsonrock', label: 'Hudson Rock Infostealer', cost: 'free', defaultEnabled: true }
     ]
   },
@@ -84,7 +84,7 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
     mode: 'skip_steps',
     tools: [
       { id: 'username_to_profiles_public', label: 'Public Profiles Lookup', cost: 'free', defaultEnabled: true },
-      { id: 'username_to_github_deep', label: 'GitHub Deep Profile', cost: 'credit', defaultEnabled: true },
+      { id: 'username_to_github_deep', label: 'GitHub Deep Profile', cost: 'credit', defaultEnabled: false },
       { id: 'username_to_device_hudsonrock', label: 'Hudson Rock Infostealer', cost: 'free', defaultEnabled: true }
     ]
   },
@@ -96,7 +96,7 @@ export const ENRICHER_SUBTOOLS: Record<string, EnricherSubToolConfig> = {
       { id: 'urlscan', label: 'urlscan.io Search', cost: 'free', defaultEnabled: true },
       { id: 'subdomain.center', label: 'subdomain.center', cost: 'free', defaultEnabled: true },
       { id: 'rapiddns', label: 'RapidDNS', cost: 'free', defaultEnabled: true },
-      { id: 'shodan', label: 'Shodan DNS Subdomains', cost: 'credit', defaultEnabled: true }
+      { id: 'shodan', label: 'Shodan DNS Subdomains', cost: 'credit', defaultEnabled: false }
     ]
   }
 }

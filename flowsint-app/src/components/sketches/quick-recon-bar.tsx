@@ -22,6 +22,7 @@ const FILTER_OPTIONS: { value: QuickTargetFilter; label: string }[] = [
   { value: 'individual', label: 'Person' },
   { value: 'domain', label: 'Domain' },
   { value: 'website', label: 'URL' },
+  { value: 'image', label: 'Image' },
   { value: 'ip', label: 'IP' },
   { value: 'cryptowallet', label: 'Wallet' },
   { value: 'email', label: 'Email' },
@@ -95,7 +96,8 @@ export const QuickReconInput = memo(function QuickReconInput({
       const subParams = buildSubToolParams(detected.machine)
       await launchEnricher([created.id], detected.machine, sketchId, {
         ...subParams,
-        max_depth: detected.depth
+        max_depth: '2',
+        max_per_type: '8'
       })
     } catch (err) {
       toast.error(
@@ -138,8 +140,8 @@ export const QuickReconInput = memo(function QuickReconInput({
           className="h-7 w-52 md:w-64 text-xs pr-20 shadow-none bg-background"
         />
         {detected && (
-          <span className="pointer-events-none absolute right-2 text-[10px] font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-            {detected.nodeType} · L{detected.depth}
+          <span className="pointer-events-none absolute right-2 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
+            {detected.nodeType} · Free L2
           </span>
         )}
       </div>
