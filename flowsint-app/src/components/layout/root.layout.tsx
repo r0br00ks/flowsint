@@ -161,7 +161,7 @@ export default function RootLayout({ children }: LayoutProps) {
     }
 
     return (
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-[60] h-[72dvh] bg-card border-t border-border rounded-t-xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 h-[72dvh] bg-card border-t border-border rounded-t-xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2 border-b border-border shrink-0">
           <div className="w-8 h-1 rounded-full bg-muted-foreground/30 mx-auto absolute left-1/2 -translate-x-1/2 top-1.5" />
           <span className="text-xs font-medium text-muted-foreground truncate">

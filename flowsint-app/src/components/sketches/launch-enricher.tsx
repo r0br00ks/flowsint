@@ -203,7 +203,7 @@ const LaunchEnricherOrFlowPanel = memo(
           <SheetTrigger disabled={disabled} asChild>
             <div>{children}</div>
           </SheetTrigger>
-          <SheetContent className="sm:max-w-xl">
+          <SheetContent className="w-full max-w-none sm:max-w-xl max-md:inset-0 max-md:h-[100dvh]">
             <SheetHeader>
               <SheetTitle>Select an enricher</SheetTitle>
               <SheetDescription>Choose an enricher to launch from the list below.</SheetDescription>
