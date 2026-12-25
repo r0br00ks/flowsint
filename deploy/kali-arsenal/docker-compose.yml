@@ -8,7 +8,7 @@ name: kali-arsenal
 services:
   kali-arsenal:
     build:
-      context: .
+      context: ./deploy/kali-arsenal
       dockerfile: Dockerfile
     image: kali-arsenal:latest
     restart: unless-stopped
