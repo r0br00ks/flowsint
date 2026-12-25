@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import json
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -14,6 +16,42 @@ from flowsint_types.finding import Finding
 from flowsint_types.image import Image
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
+UPLOAD_SCHEME = "flowsint://image/"
+
+
+async def load_image_bytes(url: str, max_bytes: int = MAX_IMAGE_BYTES) -> Tuple[bytes, str]:
+    """Load raw image bytes + mime type from either an uploaded ``flowsint://image/<id>`` key in Redis or an HTTP(S) URL."""
+    if url.startswith(UPLOAD_SCHEME):
+        import redis
+
+        img_id = url[len(UPLOAD_SCHEME) :].strip().strip("/")
+        r = redis.from_url(
+            os.environ.get("REDIS_URL", "redis://redis:6379/0"),
+            socket_connect_timeout=3,
+            socket_timeout=5,
+            decode_responses=False,
+        )
+        raw = r.get(f"flowsint:img:{img_id}:bytes")
+        if not raw:
+            raise ValueError(f"Uploaded image {img_id} not found in Redis (expired or missing)")
+        mime = "image/jpeg"
+        meta_raw = r.get(f"flowsint:img:{img_id}:meta")
+        if meta_raw:
+            try:
+                mime = json.loads(meta_raw.decode("utf-8")).get("mime") or mime
+            except Exception:
+                pass
+        return raw, mime
+
+    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+        r = await client.get(url)
+        r.raise_for_status()
+        if len(r.content) > max_bytes:
+            raise ValueError(f"Image exceeds {max_bytes // (1024 * 1024)} MB limit")
+        mime = (r.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+        if not mime.startswith("image/"):
+            mime = "image/jpeg"
+        return r.content, mime
 
 
 def _ratio_to_float(v: Any) -> float:
@@ -109,12 +147,8 @@ class ImageToExif(FetchEnricher):
         return item.url
 
     async def fetch(self, item: Image) -> Dict[str, Any]:
-        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-            r = await client.get(item.url)
-            r.raise_for_status()
-            if len(r.content) > MAX_IMAGE_BYTES:
-                raise ValueError(f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
-            return parse_image_bytes(r.content)
+        raw, _mime = await load_image_bytes(item.url, max_bytes=MAX_IMAGE_BYTES)
+        return parse_image_bytes(raw)
 
     def build(self, item: Image, data: Dict[str, Any]) -> List[Any]:
         out: List[Any] = []

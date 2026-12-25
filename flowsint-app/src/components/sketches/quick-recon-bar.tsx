@@ -1,13 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { v4 as uuidv4 } from 'uuid'
-import { Play, Square, Loader2, Search, X, ChevronUp, ChevronDown } from 'lucide-react'
+import { Play, Square, Loader2, Search, X, ChevronUp, ChevronDown, ImagePlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { sketchService } from '@/api/sketch-service'
 import { scanService } from '@/api/scan-service'
+import { imageUploadService } from '@/api/image-upload-service'
 import { useGraphStore } from '@/stores/graph-store'
 import { useGraphControls } from '@/stores/graph-controls-store'
 import { useLaunchEnricher } from '@/hooks/use-launch-enricher'
@@ -42,14 +43,83 @@ export const QuickReconInput = memo(function QuickReconInput({
   const addNode = useGraphStore((s) => s.addNode)
   const replaceNode = useGraphStore((s) => s.replaceNode)
   const setCurrentNodeId = useGraphStore((s) => s.setCurrentNodeId)
+  const currentNode = useGraphStore((s) => s.getCurrentNode())
   const { launchEnricher } = useLaunchEnricher()
 
   const [value, setValue] = useState('')
   const [filter, setFilter] = useState<QuickTargetFilter>('auto')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isStopping, setIsStopping] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const detected = useMemo(() => detectQuickTarget(value, filter), [value, filter])
+
+  const handlePhotoUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      e.target.value = ''
+      if (!file || !sketchId || !canEdit || isUploading) return
+      setIsUploading(true)
+      try {
+        const uploaded = await imageUploadService.upload(file)
+        const tempId = uuidv4()
+        const draft: GraphNode = {
+          id: tempId,
+          nodeType: 'image',
+          nodeLabel: uploaded.url,
+          x: 0,
+          y: 0,
+          nodeSize: 4,
+          nodeColor: null,
+          nodeShape: 'circle',
+          nodeFlag: null,
+          nodeIcon: null,
+          nodeImage: null,
+          nodeProperties: {
+            url: uploaded.url,
+            title: uploaded.filename,
+            sha256: uploaded.sha256,
+            source: 'Uploaded photo'
+          },
+          nodeMetadata: {}
+        }
+        addNode(draft)
+        const res = await sketchService.addNode(sketchId, JSON.stringify(draft))
+        const created = res?.node
+        if (!created?.id) throw new Error('Image node was not created')
+        replaceNode(tempId, created.id, created.nodeProperties)
+
+        // If a Person or other node is currently selected, link the photo to it automatically
+        if (currentNode?.id && currentNode.id !== created.id) {
+          sketchService
+            .addEdge(
+              sketchId,
+              JSON.stringify({
+                source: currentNode.id,
+                target: created.id,
+                label: 'HAS_PHOTO'
+              })
+            )
+            .catch(() => {})
+        }
+
+        setCurrentNodeId(created.id)
+        toast.success(`Photo "${uploaded.filename}" added — running free EXIF check`)
+        await launchEnricher([created.id], 'machine_run_all_image', sketchId, {
+          max_depth: '2',
+          max_per_type: '8'
+        })
+      } catch (err) {
+        toast.error(
+          `Photo upload failed: ${err instanceof Error ? err.message : 'Could not upload photo'}`
+        )
+      } finally {
+        setIsUploading(false)
+      }
+    },
+    [sketchId, canEdit, isUploading, addNode, replaceNode, currentNode, setCurrentNodeId, launchEnricher]
+  )
 
   const handleStop = useCallback(async () => {
     if (!sketchId || isStopping) return
@@ -145,6 +215,28 @@ export const QuickReconInput = memo(function QuickReconInput({
           </span>
         )}
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handlePhotoUpload(e)}
+      />
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        disabled={disabled || isUploading}
+        onClick={() => fileInputRef.current?.click()}
+        className="h-8 w-8 md:h-7 md:w-7 shadow-none shrink-0"
+        title="Upload photo from phone/computer (EXIF + Gemini Visual OSINT)"
+      >
+        {isUploading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <ImagePlus className="h-3.5 w-3.5" />
+        )}
+      </Button>
       <Button
         type="submit"
         size="sm"

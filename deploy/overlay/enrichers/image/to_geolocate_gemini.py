@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 import httpx
 
 from flowsint_enrichers import osint_http as oh
+from flowsint_enrichers.image.to_exif import load_image_bytes
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
 from flowsint_types.address import Location
@@ -93,15 +94,8 @@ class ImageToGeolocateGemini(FetchEnricher):
         return item.url
 
     async def fetch(self, item: Image) -> Dict[str, Any]:
-        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-            r = await client.get(item.url)
-            r.raise_for_status()
-            if len(r.content) > MAX_IMAGE_BYTES:
-                raise ValueError(f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
-            mime = (r.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
-            if not mime.startswith("image/"):
-                mime = "image/jpeg"
-            return await _call_gemini_vision(r.content, mime)
+        raw, mime = await load_image_bytes(item.url, max_bytes=MAX_IMAGE_BYTES)
+        return await _call_gemini_vision(raw, mime)
 
     def build(self, item: Image, data: Dict[str, Any]) -> List[Any]:
         out: List[Any] = []
