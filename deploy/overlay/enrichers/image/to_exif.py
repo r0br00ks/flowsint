@@ -153,14 +153,15 @@ class ImageToExif(FetchEnricher):
     def build(self, item: Image, data: Dict[str, Any]) -> List[Any]:
         out: List[Any] = []
         lat, lon = data.get("gps_lat"), data.get("gps_lon")
-        if lat is not None and lon is not None:
+        has_real_gps = lat is not None and lon is not None and not (abs(lat) < 1e-6 and abs(lon) < 1e-6)
+        if has_real_gps:
             out.append(
                 (
                     Location(
                         address=f"{lat}, {lon}",
-                        city="",
-                        country="",
-                        zip="",
+                        city="Unknown",
+                        country="Unknown",
+                        zip="00000",
                         latitude=lat,
                         longitude=lon,
                     ),
@@ -173,7 +174,7 @@ class ImageToExif(FetchEnricher):
             summary_parts.append(f"Camera: {data['camera']}")
         if data.get("captured_at"):
             summary_parts.append(f"Captured: {data['captured_at']}")
-        if lat is not None and lon is not None:
+        if has_real_gps:
             summary_parts.append(f"GPS: {lat}, {lon}")
         elif data.get("exif_count", 0) == 0:
             summary_parts.append("EXIF stripped (common on social media / messaging apps)")
@@ -183,14 +184,14 @@ class ImageToExif(FetchEnricher):
                 Finding(
                     finding_id=f"exif-{data['sha256'][:12]}",
                     title=f"EXIF: {' · '.join(summary_parts)}"[:160],
-                    severity="Medium" if (lat is not None and lon is not None) else "Info",
+                    severity="Medium" if has_real_gps else "Info",
                     status="Info",
                     source="EXIF Forensics",
                     sha256=data["sha256"],
                     camera=data.get("camera"),
                     captured_at=data.get("captured_at"),
                     software=data.get("software"),
-                    gps=f"{lat}, {lon}" if (lat is not None and lon is not None) else None,
+                    gps=f"{lat}, {lon}" if has_real_gps else None,
                 ),
                 "HAS_METADATA",
             )

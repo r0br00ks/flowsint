@@ -111,9 +111,9 @@ class ImageToGeolocateGemini(FetchEnricher):
                     (
                         Location(
                             address=label,
-                            city=city,
-                            country=country,
-                            zip=str(loc.get("zip") or ""),
+                            city=city or "Unknown",
+                            country=country or "Unknown",
+                            zip=str(loc.get("zip") or "00000"),
                         ),
                         "GEOLOCATED_NEAR",
                     )

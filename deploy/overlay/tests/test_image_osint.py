@@ -71,3 +71,36 @@ def test_image_to_geolocate_gemini_spawns_locations_orgs_domains() -> None:
 def test_run_all_excludes_bruteforce_slow_and_paid_tools() -> None:
     for bad in ("domain_to_subdomains_common", "domain_to_otx", "ip_to_ports_shodan", "domain_to_github_code", "image_to_geolocate_gemini"):
         assert any(w in bad for w in mra.SKIP_WORDS), f"{bad} should be excluded from default Free RunAll"
+
+
+def test_exif_ignores_null_island_and_patch_location_optional(tmp_path) -> None:
+    import importlib.util
+    import pathlib
+
+    enr = to_exif.ImageToExif(sketch_id="s1", scan_id="c1", graph_service=MagicMock())
+    parsed = {
+        "sha256": "a" * 64,
+        "width": 100,
+        "height": 100,
+        "format": "JPEG",
+        "camera": None,
+        "captured_at": None,
+        "software": None,
+        "gps_lat": 0.0,
+        "gps_lon": 0.0,
+        "exif_count": 1,
+    }
+    built = enr.build(Image(url="flowsint://image/abc"), parsed)
+    objs = [x[0] if isinstance(x, tuple) else x for x in built]
+    assert not any(isinstance(o, Location) for o in objs)
+
+    root = pathlib.Path(__file__).resolve().parents[3]
+    target = tmp_path / "flowsint-types/src/flowsint_types/address.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text((root / "flowsint-types/src/flowsint_types/address.py").read_text())
+    spec = importlib.util.spec_from_file_location("patch_location_optional", root / "deploy/patch_location_optional.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.patch(tmp_path)
+    assert "city: Optional[str]" in target.read_text()
