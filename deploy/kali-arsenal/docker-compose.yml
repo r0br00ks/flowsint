@@ -3,6 +3,7 @@
 #   docker compose -f deploy/kali-arsenal/docker-compose.yml up -d --build
 #   docker exec kali-arsenal searchsploit --json nginx
 #   docker exec kali-arsenal dnstwist --registered --format json example.com
+# HTTP Bridge: binds ${KALI_ARSENAL_BIND_IP:-127.0.0.1}:8499 (Coolify sets Tailscale IP 100.93.251.35 + KALI_ARSENAL_TOKEN).
 name: kali-arsenal
 
 services:
@@ -12,6 +13,11 @@ services:
       dockerfile: Dockerfile
     image: kali-arsenal:latest
     restart: unless-stopped
+    ports:
+      - "${KALI_ARSENAL_BIND_IP:-127.0.0.1}:8499:8499"
+    environment:
+      - KALI_ARSENAL_TOKEN=${KALI_ARSENAL_TOKEN:-}
+      - KALI_BRIDGE_PORT=8499
     volumes:
       - /opt/kali-arsenal/custom-tools:/opt/custom-tools
     security_opt:

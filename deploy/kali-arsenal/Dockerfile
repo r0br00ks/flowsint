@@ -37,7 +37,11 @@ RUN python3 -m venv /opt/arsenal-venv \
 ENV PATH="/opt/arsenal-venv/bin:/opt/custom-tools/bin:${PATH}"
 
 WORKDIR /opt/custom-tools
-RUN mkdir -p /opt/custom-tools/bin /opt/custom-tools/scripts /opt/custom-tools/wordlists
+RUN mkdir -p /opt/custom-tools/bin /opt/custom-tools/scripts /opt/custom-tools/wordlists /opt/arsenal
+COPY bridge.py /opt/arsenal/bridge.py
 
-# Keep container alive for `docker exec kali-arsenal ...` by Flowsint or any AI engine
-CMD ["sleep", "infinity"]
+EXPOSE 8499
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD curl -fsS http://127.0.0.1:8499/health || exit 1
+
+# Run the guardrailed HTTP bridge (also keeps container alive for docker exec)
+CMD ["/opt/arsenal-venv/bin/python", "/opt/arsenal/bridge.py"]

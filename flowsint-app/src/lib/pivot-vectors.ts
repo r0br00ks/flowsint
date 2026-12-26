@@ -356,6 +356,7 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   // Infra: TA0042 Resource Development
   domain_to_asn: 'TA0042',
   domain_to_history: 'TA0042',
+  domain_to_kali_dnstwist: 'TA0042',
   domain_to_tld_variants: 'TA0042',
   domain_to_whois_history: 'TA0042',
   ip_to_asn: 'TA0042',
@@ -386,6 +387,7 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   ip_to_ports_nmap: 'TA0001',
   ip_to_ports_shodan: 'TA0001',
   ip_to_vulns_internetdb: 'TA0001',
+  website_to_kali_nuclei: 'TA0001',
   website_to_pentest_artex: 'TA0001',
   website_to_security_headers: 'TA0001',
   website_to_test_redwitness: 'TA0001',
@@ -416,11 +418,13 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   finding_to_entities: 'finding_extract',
   finding_to_verify_http: 'finding_verify',
   finding_to_cve_context: 'finding_context',
+  finding_to_kali_searchsploit: 'finding_exploit',
   finding_to_triage_llm: 'finding_triage',
 
   // Identity
   individual_to_web_presence: 'id_discovery',
   individual_to_verified_usernames: 'id_discovery',
+  individual_to_email_candidates: 'id_discovery',
   username_to_github_deep: 'id_discovery',
   username_to_profiles_public: 'id_discovery',
   username_to_wmn_sites: 'id_discovery',
@@ -428,6 +432,7 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   username_to_socials_sherlock: 'id_discovery',
   email_to_github_accounts: 'id_discovery',
   email_to_gravatar: 'id_discovery',
+  email_to_holehe: 'id_discovery',
   email_to_username: 'id_discovery',
   email_to_breaches: 'id_breach',
   email_to_device_hudsonrock: 'id_breach',

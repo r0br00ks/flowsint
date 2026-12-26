@@ -41,6 +41,8 @@ SKIP_WORDS = (
     "_otx",
     "_shodan",
     "_github_",
+    "_kali_nuclei",
+    "_kali_dnstwist",
 )
 # ip_to_ports is a naabu port scan (active, though upstream does not mark it so); cidr_to_ips would fan a network range out
 # into unrelated addresses; the crawler follows links across a whole site.

@@ -329,6 +329,11 @@ export function TemplateEditor({ templateId, initialContent, importedYaml }: Tem
             setActiveTab('editor')
             setTimeout(() => chatRef.current?.focusInput(), 50)
           }}
+          onLoadStarter={(yaml) => {
+            handleApplyYaml(yaml)
+            setActiveTab('editor')
+            toast.success('Loaded starter plugin template')
+          }}
           onNavigateBack={() => navigate({ to: '/dashboard/enrichers' })}
         />
 

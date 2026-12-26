@@ -121,6 +121,10 @@ export const templateSchema = {
         array_path: {
           type: ['string', 'null'],
           description: "Dot-notation path to array in response (e.g., 'data.results')"
+        },
+        relationship: {
+          type: ['string', 'null'],
+          description: "Optional Neo4j relationship label (defaults to HAS_<OUTPUT_TYPE>, e.g., 'HAS_SUBDOMAIN')"
         }
       }
     },
@@ -287,7 +291,120 @@ export interface TemplateOutput {
   type: string
   is_array?: boolean
   array_path?: string | null
+  relationship?: string | null
 }
+
+export interface StarterTemplate {
+  id: string
+  label: string
+  description: string
+  yaml: string
+}
+
+export const STARTER_TEMPLATES: StarterTemplate[] = [
+  {
+    id: 'crtsh-subdomains',
+    label: 'crt.sh Subdomains (Array)',
+    description: 'Domain → Subdomains via free certificate transparency logs',
+    yaml: `name: crtsh-subdomains-plugin
+description: Fetch subdomains for a domain from crt.sh certificate transparency logs
+category: Domain
+version: 1.0
+input:
+  type: Domain
+  key: domain
+request:
+  method: GET
+  url: https://crt.sh/?q=%25.{{domain}}&output=json
+  timeout: 20
+response:
+  expect: json
+  map:
+    domain: common_name
+output:
+  type: Domain
+  is_array: true
+  relationship: HAS_SUBDOMAIN
+`
+  },
+  {
+    id: 'ipinfo-lookup',
+    label: 'ipinfo.io IP Lookup',
+    description: 'IP → Organization / ASN details via free ipinfo.io JSON API',
+    yaml: `name: ipinfo-org-lookup
+description: Resolve organization info for an IP address via ipinfo.io
+category: Ip
+version: 1.0
+input:
+  type: Ip
+  key: address
+request:
+  method: GET
+  url: https://ipinfo.io/{{address}}/json
+  timeout: 15
+response:
+  expect: json
+  map:
+    name: org
+output:
+  type: Organization
+  relationship: OWNED_BY
+`
+  },
+  {
+    id: 'github-user',
+    label: 'GitHub User Profile',
+    description: 'Username → SocialAccount via GitHub public API',
+    yaml: `name: github-profile-plugin
+description: Fetch public GitHub profile details for a username
+category: Username
+version: 1.0
+input:
+  type: Username
+  key: value
+request:
+  method: GET
+  url: https://api.github.com/users/{{value}}
+  headers:
+    Accept: application/vnd.github+json
+  timeout: 15
+response:
+  expect: json
+  map:
+    username: login
+    display_name: name
+    profile_url: html_url
+    bio: bio
+output:
+  type: SocialAccount
+  relationship: HAS_SOCIAL_ACCOUNT
+`
+  },
+  {
+    id: 'rdap-domain',
+    label: 'RDAP Domain Lookup',
+    description: 'Domain → Website / registration metadata via rdap.org',
+    yaml: `name: rdap-domain-plugin
+description: Query RDAP registration record for a domain
+category: Domain
+version: 1.0
+input:
+  type: Domain
+  key: domain
+request:
+  method: GET
+  url: https://rdap.org/domain/{{domain}}
+  timeout: 15
+response:
+  expect: json
+  map:
+    domain: ldhName
+output:
+  type: Domain
+  relationship: RELATED_DOMAIN
+`
+  }
+]
 
 export interface TemplateRetryConfig {
   max_retries?: number

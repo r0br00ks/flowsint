@@ -9,7 +9,8 @@ import {
   XCircle,
   Keyboard,
   Sparkles,
-  Save
+  Save,
+  BookOpen
 } from 'lucide-react'
 import type { editor } from 'monaco-editor'
 
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { STARTER_TEMPLATES } from './template-schema'
 
 interface TemplateEditorHeaderProps {
   isEditMode: boolean
@@ -33,6 +35,7 @@ interface TemplateEditorHeaderProps {
   onDelete: () => void
   onCopy: () => void
   onGenerateClick: () => void
+  onLoadStarter?: (yaml: string) => void
   onNavigateBack: () => void
 }
 
@@ -51,6 +54,7 @@ export function TemplateEditorHeader({
   onDelete,
   onCopy,
   onGenerateClick,
+  onLoadStarter,
   onNavigateBack
 }: TemplateEditorHeaderProps) {
   return (
@@ -97,6 +101,36 @@ export function TemplateEditorHeader({
 
       {/* Right: Toolbar */}
       <div className="flex items-center gap-1">
+        {onLoadStarter && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs">
+                <BookOpen className="h-3.5 w-3.5" />
+                Starters
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 p-1.5">
+              <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                1-Click Plugin Starters
+              </div>
+              <div className="space-y-0.5">
+                {STARTER_TEMPLATES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => onLoadStarter(st.yaml)}
+                    className="w-full text-left px-2 py-1.5 rounded-md hover:bg-muted/70 transition-colors"
+                  >
+                    <div className="text-xs font-medium text-foreground">{st.label}</div>
+                    <div className="text-[11px] text-muted-foreground leading-snug">
+                      {st.description}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
         {/* Validate (popover with errors) */}
         <Popover>
           <PopoverTrigger asChild>
