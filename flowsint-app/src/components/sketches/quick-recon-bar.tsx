@@ -207,10 +207,10 @@ export const QuickReconInput = memo(function QuickReconInput({
           onChange={(e) => setValue(e.target.value)}
           disabled={disabled || isSubmitting}
           placeholder="Paste anything: org, domain, wallet, IP, email..."
-          className="h-8 md:h-7 w-full md:w-64 text-xs pr-20 shadow-none bg-background"
+          className="h-8 md:h-7 w-full md:w-64 text-xs pr-2 md:pr-28 shadow-none bg-background"
         />
         {detected && (
-          <span className="pointer-events-none absolute right-2 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
+          <span className="hidden md:inline-block pointer-events-none absolute right-1.5 whitespace-nowrap text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
             {detected.nodeType} · Free L2
           </span>
         )}
