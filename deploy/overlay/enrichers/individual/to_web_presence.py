@@ -1,8 +1,10 @@
 """Maltego-style Person OSINT: targeted search-engine dorking for an Individual via Tavily.
 
-Runs structured public-web dorks for a person's full name (LinkedIn/professional, major social
-platforms, email/contact mentions, and general web/news) and extracts typed SocialAccount,
-Username, Email, Website, Domain, and Finding nodes so Flowsint can pivot automatically.
+Runs structured public-web dorks for a person's full name (including flexible name-order
+variants like middle-name-first, e.g. "Imran Paul Mall" -> "Paul Imran Mall") across
+LinkedIn/professional, major social platforms, email/contact mentions, and general web/news.
+Extracts typed SocialAccount, Username, Email, Organization (employer), Location (city/region),
+Website, Domain, and Finding nodes so Flowsint can correlate and pivot automatically.
 """
 
 import asyncio
@@ -16,10 +18,12 @@ from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers import page_extract as pe
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
+from flowsint_types.address import Location
 from flowsint_types.domain import Domain
 from flowsint_types.email import Email
 from flowsint_types.finding import Finding
 from flowsint_types.individual import Individual
+from flowsint_types.organization import Organization
 from flowsint_types.social_account import SocialAccount
 from flowsint_types.username import Username
 from flowsint_types.website import Website
@@ -39,6 +43,30 @@ SOCIAL_PATTERNS: List[Tuple[str, str, re.Pattern]] = [
 
 NOISE_HANDLES = {"p", "reel", "reels", "explore", "stories", "posts", "about", "login", "signup", "help", "privacy", "terms", "public", "people", "dir", "pub"}
 SOCIAL_HOSTS = {s[0] for s in SOCIAL_PATTERNS}
+
+NOISE_ORGS = {
+    "linkedin", "facebook", "instagram", "twitter", "x", "github", "youtube", "tiktok",
+    "self-employed", "self employed", "freelance", "freelancer", "retired", "student",
+    "home", "work", "present", "none", "n/a", "confidential", "stealth", "profile",
+}
+
+_ORG_PATTERNS: List[re.Pattern] = [
+    # LinkedIn structured snippet: "Experience: 4Refuel · Education: ..."
+    re.compile(r"\bExperience:\s*([A-Za-z0-9][A-Za-z0-9 &.,'/\-]{1,60}?)(?=\s*(?:·|\||•|\n|$))", re.I),
+    # Facebook / social / LinkedIn bio: "Works at 4Refuel", "Employed at Acme Corp"
+    re.compile(r"\b(?:Works at|Working at|Employed at|Worked at|Currently at)\s+([A-Za-z0-9][A-Za-z0-9 &.,'/\-]{1,60}?)(?=\s*(?:·|\||•|,|\.|\n|$))", re.I),
+    # LinkedIn title: "Paul Imran Mall - IT Specialist at 4Refuel | LinkedIn"
+    re.compile(r"\s[-–—]\s[^|\n]{2,60}?\bat\s+([A-Za-z0-9][A-Za-z0-9 &.,'/\-]{1,50}?)(?=\s*(?:\||·|•|[-–—]|\n|$))", re.I),
+]
+
+_LOC_PATTERNS: List[re.Pattern] = [
+    # LinkedIn structured snippet: "Location: Langley, British Columbia, Canada · 500+ connections"
+    re.compile(r"\bLocation:\s*([A-Za-z][A-Za-z .'\-]{1,45}(?:,\s*[A-Za-z .'\-]{2,35}){0,2})(?=\s*(?:·|\||•|\n|$))", re.I),
+    # Facebook / social bio: "Lives in Langley, British Columbia", "From Vancouver, BC", "Based in Toronto"
+    re.compile(r"\b(?:Lives in|From|Based in|Located in)\s+([A-Za-z][A-Za-z .'\-]{1,45}(?:,\s*[A-Za-z .'\-]{2,35}){0,2})(?=\s*(?:·|\||•|\.|\n|$))", re.I),
+]
+
+_NOISE_LOCS = {"the", "a", "an", "my", "our", "your", "here", "there", "home", "work", "world", "earth", "online", "remote"}
 
 
 def parse_social_url(url: str) -> Optional[Tuple[str, str]]:
@@ -61,6 +89,85 @@ def _person_name(item: Individual) -> str:
     if item.full_name and item.full_name.strip():
         return item.full_name.strip()
     return " ".join(x for x in (item.first_name or "", item.last_name or "") if x).strip()
+
+
+def name_variants(name: str) -> List[str]:
+    """Return ordered name variants for search dorking (handles middle-name-first)."""
+    tokens = [t for t in name.strip().split() if t]
+    if not tokens:
+        return []
+    variants = [" ".join(tokens)]
+    if len(tokens) >= 3:
+        # e.g. "Imran Paul Mall" -> "Paul Imran Mall" (common on LinkedIn/Facebook)
+        swapped = " ".join([tokens[1], tokens[0], *tokens[2:]])
+        if swapped.lower() != variants[0].lower():
+            variants.append(swapped)
+    return variants
+
+
+def build_dorks(name: str) -> List[str]:
+    """Build targeted Tavily queries covering exact, middle-name-first, and unquoted profiles."""
+    variants = name_variants(name)
+    if not variants:
+        return []
+    if len(variants) > 1:
+        quoted = "(" + " OR ".join(f'"{v}"' for v in variants) + ")"
+    else:
+        quoted = f'"{variants[0]}"'
+    dorks = [
+        f"{quoted} site:linkedin.com/in OR site:crunchbase.com",
+        f"{quoted} site:facebook.com OR site:instagram.com OR site:x.com OR site:github.com OR site:youtube.com OR site:tiktok.com",
+        f'{quoted} email OR "@" OR contact OR bio',
+        f"{name} site:linkedin.com/in OR site:facebook.com",
+        f'"{variants[0]}"',
+    ]
+    return dorks
+
+
+def extract_organizations(title: str, snippet: str, person_name: str = "") -> List[str]:
+    """Deterministically extract employer / organization names from social & LinkedIn text."""
+    text = f"{title}\n{snippet}"
+    person_low = person_name.strip().lower()
+    found: List[str] = []
+    seen: set = set()
+    for rx in _ORG_PATTERNS:
+        for m in rx.finditer(text):
+            raw = re.sub(r"\s+", " ", m.group(1)).strip(" .,-–—|·•")
+            # Strip trailing platform tags if glued on
+            raw = re.sub(r"\s*\b(?:LinkedIn|Facebook|Instagram|Profile)\b.*$", "", raw, flags=re.I).strip(" .,-–—|·•")
+            low = raw.lower()
+            if len(raw) < 2 or len(raw) > 60:
+                continue
+            if low in NOISE_ORGS or (person_low and low == person_low):
+                continue
+            if low not in seen:
+                seen.add(low)
+                found.append(raw)
+    return found
+
+
+def extract_locations(title: str, snippet: str) -> List[Tuple[str, str, str]]:
+    """Deterministically extract (full_label, city, country) tuples from social & LinkedIn text."""
+    text = f"{title}\n{snippet}"
+    found: List[Tuple[str, str, str]] = []
+    seen: set = set()
+    for rx in _LOC_PATTERNS:
+        for m in rx.finditer(text):
+            raw = re.sub(r"\s+", " ", m.group(1)).strip(" .,-–—|·•")
+            if len(raw) < 2 or len(raw) > 80:
+                continue
+            parts = [p.strip() for p in raw.split(",") if p.strip()]
+            if not parts:
+                continue
+            city = parts[0]
+            if city.lower() in _NOISE_LOCS or len(city) < 2:
+                continue
+            country = parts[-1] if len(parts) > 1 else ""
+            key = raw.lower()
+            if key not in seen:
+                seen.add(key)
+                found.append((raw, city, country))
+    return found
 
 
 async def _run_tavily_dork(client: httpx.AsyncClient, api_key: str, query: str) -> List[Dict[str, str]]:
@@ -86,7 +193,7 @@ async def _run_tavily_dork(client: httpx.AsyncClient, api_key: str, query: str) 
 
 @flowsint_enricher
 class IndividualToWebPresence(FetchEnricher):
-    """[Maltego-style Person OSINT / Tavily] Runs targeted search-engine dorks for a Person's full name across LinkedIn, social media, email/contact mentions, and public web pages, spawning SocialAccount, Username, Email, Website, and Domain nodes."""
+    """[Maltego-style Person OSINT / Tavily] Runs targeted search-engine dorks (including flexible name-order variants) for a Person across LinkedIn, social media, email/contact mentions, and web pages, spawning SocialAccount, Username, Email, Organization (employer), Location (city), Website, and Domain nodes."""
 
     InputType = Individual
     OutputType = SocialAccount
@@ -116,12 +223,7 @@ class IndividualToWebPresence(FetchEnricher):
         if not api_key:
             raise oh.SourceError("TAVILY_API_KEY is not set on this container.")
 
-        dorks = [
-            f'"{name}" site:linkedin.com/in OR site:crunchbase.com',
-            f'"{name}" site:instagram.com OR site:facebook.com OR site:x.com OR site:github.com OR site:youtube.com OR site:tiktok.com',
-            f'"{name}" email OR "@" OR contact OR bio',
-            f'"{name}"',
-        ]
+        dorks = build_dorks(name)
         async with httpx.AsyncClient(timeout=25.0) as client:
             batches = await asyncio.gather(*[_run_tavily_dork(client, api_key, q) for q in dorks])
 
@@ -133,7 +235,7 @@ class IndividualToWebPresence(FetchEnricher):
                 if u not in seen_urls:
                     seen_urls.add(u)
                     hits.append(h)
-        return {"name": name, "hits": hits[:20]}
+        return {"name": name, "hits": hits[:25]}
 
     def build(self, item: Individual, data: Dict[str, Any]) -> List[Any]:
         name = data.get("name") or _person_name(item)
@@ -142,6 +244,8 @@ class IndividualToWebPresence(FetchEnricher):
         seen_social: set = set()
         seen_users: set = set()
         seen_emails: set = set()
+        seen_orgs: set = set()
+        seen_locs: set = set()
         seen_sites: set = set()
         seen_domains: set = set()
 
@@ -156,6 +260,29 @@ class IndividualToWebPresence(FetchEnricher):
                     seen_emails.add(em)
                     try:
                         out.append((Email(email=em), "HAS_EMAIL"))
+                    except Exception:
+                        pass
+
+            # Extract employers / organizations from LinkedIn & social bios
+            for org in extract_organizations(title, snippet, person_name=name):
+                if org.lower() not in seen_orgs and len(seen_orgs) < 6:
+                    seen_orgs.add(org.lower())
+                    try:
+                        out.append((Organization(name=org), "WORKS_AT"))
+                    except Exception:
+                        pass
+
+            # Extract city / region locations from LinkedIn & social bios
+            for full_loc, city, country in extract_locations(title, snippet):
+                if full_loc.lower() not in seen_locs and len(seen_locs) < 5:
+                    seen_locs.add(full_loc.lower())
+                    try:
+                        out.append(
+                            (
+                                Location(address=full_loc, city=city, country=country, zip=""),
+                                "LOCATED_IN",
+                            )
+                        )
                     except Exception:
                         pass
 
@@ -206,10 +333,11 @@ class IndividualToWebPresence(FetchEnricher):
                 Finding(
                     finding_id=f"person-web-{abs(hash(name.lower())) % 10_000_000}",
                     title=(
-                        f"Person OSINT ({name}): {len(seen_social)} social profile(s), "
-                        f"{len(seen_users)} handle(s), {len(seen_emails)} email(s), {len(seen_sites)} web mention(s)"
+                        f"Person OSINT ({name}): {len(seen_social)} social, "
+                        f"{len(seen_orgs)} org(s), {len(seen_locs)} location(s), "
+                        f"{len(seen_emails)} email(s), {len(seen_sites)} web"
                     )[:160],
-                    severity="Medium" if (seen_social or seen_emails) else "Info",
+                    severity="Medium" if (seen_social or seen_emails or seen_orgs) else "Info",
                     status="Info",
                     source="Person Web OSINT",
                 ),
