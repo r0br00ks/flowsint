@@ -419,6 +419,8 @@ const ENRICHER_TO_VECTOR: Record<string, string> = {
   finding_to_triage_llm: 'finding_triage',
 
   // Identity
+  individual_to_web_presence: 'id_discovery',
+  individual_to_verified_usernames: 'id_discovery',
   username_to_github_deep: 'id_discovery',
   username_to_profiles_public: 'id_discovery',
   username_to_wmn_sites: 'id_discovery',
