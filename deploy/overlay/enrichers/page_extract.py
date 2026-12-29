@@ -576,7 +576,7 @@ async def fetch_pages(url: str, deep: bool = True, max_extra: int = 10) -> Dict[
                 if rr.status_code == 200 and "text/html" in rr.headers.get("content-type", ""):
                     final_url = str(rr.url)
                     fkey = url_dedup_key(final_url)
-                    if fkey not in seen_keys or final_url == u:
+                    if fkey == ukey or fkey not in seen_keys:
                         seen_keys.add(fkey)
                         pages[final_url] = rr.text[:1_000_000]
     return pages
