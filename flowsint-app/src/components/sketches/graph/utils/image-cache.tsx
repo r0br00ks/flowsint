@@ -1,4 +1,5 @@
 import { TYPE_TO_ICON, useNodesDisplaySettings } from '@/stores/node-display-settings'
+import { MALTEGO_TYPE_SPECS, resolveTypeIconName } from './maltego-visuals'
 //@ts-expect-error lucide-react ships no types for this deep icons path
 import * as lucideIcons from 'lucide-react/dist/esm/icons'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -34,7 +35,12 @@ const createSvgFromIconName = (iconName: string, color: string): string => {
 
 const createSvgDataUrl = (iconType: string, color: string = '#FFFFFF'): string => {
   const customIcons = useNodesDisplaySettings.getState().customIcons
-  const iconName = customIcons[iconType] || TYPE_TO_ICON[iconType] || TYPE_TO_ICON.default
+  const normalized = iconType.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  const iconName =
+    MALTEGO_TYPE_SPECS[normalized]?.icon ||
+    customIcons[iconType] ||
+    TYPE_TO_ICON[iconType] ||
+    resolveTypeIconName(iconType)
   return createSvgFromIconName(iconName, color)
 }
 

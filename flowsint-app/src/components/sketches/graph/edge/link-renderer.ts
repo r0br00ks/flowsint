@@ -4,6 +4,7 @@ import type { GraphForceSettings } from '@/stores/graph-settings-store'
 import { CONSTANTS, GRAPH_COLORS, tempPos, tempDimensions } from '../utils/constants'
 import { getNodeEdgeDistance } from '../node/node-renderer'
 import { RenderContext, isEdgeInViewport } from '../utils/render-context'
+import { resolveEdgeLabel } from '../utils/maltego-visuals'
 
 interface LinkRenderParams {
   // LinkObject<GraphNode, GraphEdge> is what <ForceGraph2D<GraphNode,
@@ -25,6 +26,7 @@ interface LinkRenderParams {
   highlightLinks: Set<string>
   currentEdge: GraphEdge | null | undefined
   autoColorLinksByNodeType?: boolean
+  showEdgeLabels?: boolean
   rc: RenderContext
 }
 
@@ -55,6 +57,7 @@ export const renderLink = ({
   highlightLinks,
   currentEdge,
   autoColorLinksByNodeType,
+  showEdgeLabels = false,
   rc
 }: LinkRenderParams) => {
   if (globalScale < CONSTANTS.ZOOM_EDGE_DETAIL_THRESHOLD) return
@@ -194,10 +197,15 @@ export const renderLink = ({
     ctx.restore()
   }
 
-  if (!link.label) return
+  const resolvedLabel = resolveEdgeLabel(
+    link as unknown as Pick<GraphEdge, 'label' | 'type' | 'caption'> & Record<string, unknown>
+  )
+  if (!resolvedLabel) return
 
-  // Label (only for highlighted links when zoomed in)
-  if (isHighlighted && globalScale > CONSTANTS.ZOOM_EDGE_DETAIL_THRESHOLD) {
+  // Label shown when highlighted OR when global edge-label toggle is enabled
+  const shouldDrawLabel =
+    (isHighlighted || showEdgeLabels) && globalScale > CONSTANTS.ZOOM_EDGE_DETAIL_THRESHOLD
+  if (shouldDrawLabel) {
     let textAngle: number
     if (isCurved) {
       const t = 0.5
@@ -230,7 +238,7 @@ export const renderLink = ({
     ctx.font = `${linkFontSize}px Sans-Serif`
 
     // Single measureText call — reuse metrics for both width and vertical positioning
-    const metrics = ctx.measureText(link.label)
+    const metrics = ctx.measureText(resolvedLabel)
     const textWidth = metrics.width
     const padding = linkFontSize * CONSTANTS.PADDING_RATIO
     tempDimensions[0] = textWidth + padding
@@ -264,7 +272,7 @@ export const renderLink = ({
     const labelTextY =
       metrics.actualBoundingBoxAscent * 0.5 - metrics.actualBoundingBoxDescent * 0.5
 
-    ctx.fillText(link.label, 0, labelTextY)
+    ctx.fillText(resolvedLabel, 0, labelTextY)
     ctx.restore()
   }
 }

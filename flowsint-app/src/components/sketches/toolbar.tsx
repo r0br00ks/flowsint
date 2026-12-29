@@ -20,7 +20,10 @@ import {
   SquareDashed,
   Pause,
   Play,
-  Sparkles
+  Sparkles,
+  Tags,
+  Layers,
+  Minimize2
 } from 'lucide-react'
 import { memo, useCallback } from 'react'
 import { toast } from 'sonner'
@@ -128,6 +131,14 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
   const setBubbleMode = useGraphControls((s) => s.setBubbleMode)
   const physicsPaused = useGraphControls((s) => s.physicsPaused)
   const setPhysicsPaused = useGraphControls((s) => s.setPhysicsPaused)
+  const viewLayout = useGraphControls((s) => s.viewLayout)
+  const setViewLayout = useGraphControls((s) => s.setViewLayout)
+  const showEdgeLabels = useGraphControls((s) => s.showEdgeLabels)
+  const setShowEdgeLabels = useGraphControls((s) => s.setShowEdgeLabels)
+  const groupSimilarNodes = useGraphControls((s) => s.groupSimilarNodes)
+  const setGroupSimilarNodes = useGraphControls((s) => s.setGroupSimilarNodes)
+  const expandedGroupIds = useGraphControls((s) => s.expandedGroupIds)
+  const collapseAllGroups = useGraphControls((s) => s.collapseAllGroups)
   const selectedNodes = useGraphStore((s) => s.selectedNodes)
   const setOpenAddRelationDialog = useGraphStore((state) => state.setOpenAddRelationDialog)
   const setOpenMergeDialog = useGraphStore((state) => state.setOpenMergeDialog)
@@ -285,6 +296,47 @@ export const Toolbar = memo(function Toolbar({ isLoading }: { isLoading: boolean
                 onClick={() => setBubbleMode(!bubbleMode)}
                 toggled={bubbleMode}
               />
+              <Separator orientation="vertical" className="h-5" />
+              <ToolbarButton
+                icon={<NetworkIcon className="h-3.5 w-3.5 opacity-80" />}
+                tooltip="Spider Web layout (default)"
+                onClick={() => setViewLayout('spider')}
+                toggled={viewLayout === 'spider'}
+              />
+              <ToolbarButton
+                icon={<GitFork strokeWidth={1.6} className="h-3.5 w-3.5 opacity-80 rotate-180" />}
+                tooltip="Organized Tree layout (top-down hierarchy)"
+                onClick={() => setViewLayout('tree')}
+                toggled={viewLayout === 'tree'}
+              />
+              <ToolbarButton
+                icon={<Tags className="h-3.5 w-3.5 opacity-80" />}
+                tooltip={showEdgeLabels ? 'Hide edge transform labels' : 'Show edge transform labels'}
+                onClick={() => setShowEdgeLabels(!showEdgeLabels)}
+                toggled={showEdgeLabels}
+              />
+              {viewLayout === 'tree' && (
+                <>
+                  <ToolbarButton
+                    icon={<Layers className="h-3.5 w-3.5 opacity-80" />}
+                    tooltip={
+                      groupSimilarNodes
+                        ? 'Stack cards: ON (auto-groups >15 same-type leaves)'
+                        : 'Stack cards: OFF (show every leaf node)'
+                    }
+                    onClick={() => setGroupSimilarNodes(!groupSimilarNodes)}
+                    toggled={groupSimilarNodes}
+                  />
+                  {groupSimilarNodes && expandedGroupIds.length > 0 && (
+                    <ToolbarButton
+                      icon={<Minimize2 className="h-3.5 w-3.5 opacity-80" />}
+                      tooltip="Collapse all expanded group cards"
+                      onClick={collapseAllGroups}
+                      badge={expandedGroupIds.length}
+                    />
+                  )}
+                </>
+              )}
             </>
           )}
         </FloatingBar>

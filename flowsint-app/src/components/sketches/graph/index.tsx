@@ -25,6 +25,14 @@ import { useHighlightState } from './hooks/use-highlight-state'
 import { useComputedHighlights } from './hooks/use-computed-highlights'
 import { useTooltip } from './hooks/use-tooltip'
 import { transformGraphData, type LiveNodePosition } from './utils/graph-data-transformer'
+import {
+  getEffectiveNodeTypeKey,
+  isGroupCardNode
+} from './utils/maltego-visuals'
+import {
+  computeCollapsedTreeGraph,
+  computeOrganizedTreeLayout
+} from './utils/tree-layout'
 import { useGraphLayout } from './hooks/use-graph-layout'
 import { useGraphEvents } from './hooks/use-graph-events'
 import { useGraphInitialization } from './hooks/use-graph-initialization'
@@ -80,9 +88,15 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
 
   const isSelectorModeActive = useGraphControls((s) => s.isSelectorModeActive)
   const selectionMode = useGraphControls((s) => s.selectionMode)
+  const viewLayout = useGraphControls((s) => s.viewLayout)
+  const showEdgeLabels = useGraphControls((s) => s.showEdgeLabels)
+  const groupSimilarNodes = useGraphControls((s) => s.groupSimilarNodes)
+  const expandedGroupIds = useGraphControls((s) => s.expandedGroupIds)
+  const toggleGroupExpanded = useGraphControls((s) => s.toggleGroupExpanded)
   const bubbleMode = useGraphControls((s) => s.bubbleMode)
   const physicsPaused = useGraphControls((s) => s.physicsPaused)
-  const livePhysics = (allowForces || bubbleMode) && !physicsPaused
+  const isTreeLayout = viewLayout === 'tree'
+  const livePhysics = !isTreeLayout && (allowForces || bubbleMode) && !physicsPaused
   const nodeColors = useNodesDisplaySettings((s) => s.colors)
   const customIcons = useNodesDisplaySettings((s) => s.customIcons)
   const setActions = useGraphControls((s) => s.setActions)
@@ -166,6 +180,8 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
     const nodeImages = new Set<string>()
 
     nodes.forEach((node) => {
+      const effectiveType = getEffectiveNodeTypeKey(node)
+      if (effectiveType) nodeTypes.add(effectiveType)
       if (node.nodeImage) nodeImages.add(node.nodeImage)
       else if (node.nodeIcon) nodeIcons.add(node.nodeIcon)
       else if (node.nodeType) nodeTypes.add(node.nodeType)
@@ -234,7 +250,24 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
   const livePositionsRef = useRef<Map<string, LiveNodePosition>>(new Map())
   const latestGraphDataRef = useRef<{ nodes: GraphNode[] } | null>(null)
 
+  const expandedGroupIdSet = useMemo(() => new Set(expandedGroupIds), [expandedGroupIds])
+
   const graphData = useMemo(() => {
+    if (isTreeLayout) {
+      const collapsed = groupSimilarNodes
+        ? computeCollapsedTreeGraph(nodes, edges, {
+            expandedGroupIds: expandedGroupIdSet
+          })
+        : { nodes, edges, collapsedGroupCount: 0 }
+      const positionedNodes = computeOrganizedTreeLayout(collapsed.nodes, collapsed.edges)
+      return transformGraphData({
+        nodes: positionedNodes,
+        edges: collapsed.edges,
+        nodeColors,
+        pinPositions: true
+      })
+    }
+
     // Capture live positions/velocities of existing nodes before transforming so SSE updates never reset the graph
     if (latestGraphDataRef.current?.nodes) {
       const map = livePositionsRef.current
@@ -254,7 +287,19 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
     })
     latestGraphDataRef.current = next
     return next
-  }, [nodes, edges, nodeColors, livePhysics])
+  }, [nodes, edges, nodeColors, livePhysics, isTreeLayout, groupSimilarNodes, expandedGroupIdSet])
+
+  // Auto-fit when switching between Spider Web and Organized Tree layouts
+  const prevViewLayoutRef = useRef(viewLayout)
+  useEffect(() => {
+    if (prevViewLayoutRef.current !== viewLayout) {
+      prevViewLayoutRef.current = viewLayout
+      const timer = setTimeout(() => {
+        graphRef.current?.zoomToFit?.(350, 40)
+      }, 120)
+      return () => clearTimeout(timer)
+    }
+  }, [viewLayout])
 
   // Gently wake d3-force only when new nodes arrive (never reset camera or lock screen)
   const prevNodeCountRef = useRef(0)
@@ -378,11 +423,34 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
     saveAllNodePositions
   })
 
+  const wrappedHandleNodeClick = useCallback(
+    (node: GraphNode, event: MouseEvent) => {
+      if (isGroupCardNode(node)) {
+        toggleGroupExpanded(node.id)
+        return
+      }
+      handleNodeClick(node, event)
+    },
+    [handleNodeClick, toggleGroupExpanded]
+  )
+
+  const wrappedHandleNodeRightClick = useCallback(
+    (node: GraphNode, event: MouseEvent) => {
+      if (isGroupCardNode(node)) {
+        toggleGroupExpanded(node.id)
+        return
+      }
+      handleNodeRightClick(node, event)
+    },
+    [handleNodeRightClick, toggleGroupExpanded]
+  )
+
   const wrappedHandleNodeDragEnd = useCallback(
     (node: GraphNode) => {
+      if (isTreeLayout || isGroupCardNode(node)) return
       handleNodeDragEnd(node, graphData)
     },
-    [handleNodeDragEnd, graphData]
+    [handleNodeDragEnd, graphData, isTreeLayout]
   )
 
   const hasPerformedInitialZoom = useRef(false)
@@ -531,10 +599,18 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
         highlightLinks,
         currentEdge,
         autoColorLinksByNodeType,
+        showEdgeLabels,
         rc
       })
     },
-    [forceSettings, highlightLinks, currentEdge, autoColorLinksByNodeType, getOrCreateRC]
+    [
+      forceSettings,
+      highlightLinks,
+      currentEdge,
+      autoColorLinksByNodeType,
+      showEdgeLabels,
+      getOrCreateRC
+    ]
   )
 
   if (!nodes.length) {
@@ -588,8 +664,8 @@ const GraphViewer: React.FC<GraphViewerProps> = ({
         minZoom={CONSTANTS.MIN_ZOOM}
         nodeLabel={() => ''}
         nodeRelSize={3}
-        onNodeRightClick={handleNodeRightClick}
-        onNodeClick={handleNodeClick}
+        onNodeRightClick={wrappedHandleNodeRightClick}
+        onNodeClick={wrappedHandleNodeClick}
         onBackgroundClick={handleBackgroundClick}
         onBackgroundRightClick={handleBackgroundRightClick}
         onLinkClick={handleEdgeClick}

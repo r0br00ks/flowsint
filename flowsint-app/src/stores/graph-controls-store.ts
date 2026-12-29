@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 
 type ViewType = 'graph' | 'table' | 'map' | 'relationships'
 type LayoutType = 'force' | 'hierarchy'
+export type GraphViewLayout = 'spider' | 'tree'
 type SelectionMode = 'lasso' | 'rectangle'
 
 type GraphControlsStore = {
@@ -10,6 +11,10 @@ type GraphControlsStore = {
   isSelectorModeActive: boolean
   selectionMode: SelectionMode
   currentLayoutType: LayoutType
+  viewLayout: GraphViewLayout
+  showEdgeLabels: boolean
+  groupSimilarNodes: boolean
+  expandedGroupIds: string[]
   bubbleMode: boolean
   physicsPaused: boolean
   zoomToFit: () => void
@@ -23,6 +28,11 @@ type GraphControlsStore = {
   regenerateLayout: (layoutType: LayoutType) => void
   getViewportCenter: () => { x: number; y: number } | null
   setCurrentLayoutType: (layoutType: LayoutType) => void
+  setViewLayout: (layout: GraphViewLayout) => void
+  setShowEdgeLabels: (show: boolean) => void
+  setGroupSimilarNodes: (enabled: boolean) => void
+  toggleGroupExpanded: (groupId: string) => void
+  collapseAllGroups: () => void
   setView: (view: 'graph' | 'table' | 'map' | 'relationships') => void
   setIsSelectorModeActive: (active: boolean) => void
   setSelectionMode: (mode: SelectionMode) => void
@@ -37,6 +47,10 @@ export const useGraphControls = create<GraphControlsStore>()(
       isSelectorModeActive: false,
       selectionMode: 'lasso',
       currentLayoutType: 'force',
+      viewLayout: 'spider',
+      showEdgeLabels: false,
+      groupSimilarNodes: true,
+      expandedGroupIds: [],
       bubbleMode: true,
       physicsPaused: false,
       zoomToFit: () => {},
@@ -50,6 +64,19 @@ export const useGraphControls = create<GraphControlsStore>()(
       regenerateLayout: () => {},
       getViewportCenter: () => null,
       setCurrentLayoutType: (layoutType) => set({ currentLayoutType: layoutType }),
+      setViewLayout: (viewLayout) => set({ viewLayout }),
+      setShowEdgeLabels: (showEdgeLabels) => set({ showEdgeLabels }),
+      setGroupSimilarNodes: (groupSimilarNodes) => set({ groupSimilarNodes }),
+      toggleGroupExpanded: (groupId) =>
+        set((state) => {
+          const exists = state.expandedGroupIds.includes(groupId)
+          return {
+            expandedGroupIds: exists
+              ? state.expandedGroupIds.filter((id) => id !== groupId)
+              : [...state.expandedGroupIds, groupId]
+          }
+        }),
+      collapseAllGroups: () => set({ expandedGroupIds: [] }),
       setView: (view) => set({ view }),
       setIsSelectorModeActive: (active) => set({ isSelectorModeActive: active }),
       setSelectionMode: (mode) => set({ selectionMode: mode }),
@@ -61,6 +88,9 @@ export const useGraphControls = create<GraphControlsStore>()(
       partialize: (state) => ({
         view: state.view,
         currentLayoutType: state.currentLayoutType,
+        viewLayout: state.viewLayout,
+        showEdgeLabels: state.showEdgeLabels,
+        groupSimilarNodes: state.groupSimilarNodes,
         selectionMode: state.selectionMode,
         bubbleMode: state.bubbleMode
       })

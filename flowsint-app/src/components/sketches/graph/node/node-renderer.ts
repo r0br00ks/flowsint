@@ -9,6 +9,12 @@ import {
 } from '../utils/image-cache'
 import { truncateText, calculateNodeSize } from '../utils/utils'
 import { RenderContext, isInViewport, getDimmedColor } from '../utils/render-context'
+import {
+  getEffectiveNodeTypeKey,
+  getGroupCardMetadata,
+  isGroupCardNode,
+  resolveNodeVisualSpec
+} from '../utils/maltego-visuals'
 
 type NodeVisual = {
   image: HTMLImageElement
@@ -48,7 +54,11 @@ const getEffectiveNodeColor = (node: GraphNode): string | null | undefined => {
       return FINDING_SEVERITY_COLORS[sev]
     }
   }
-  return node.nodeColor
+  const spec = resolveNodeVisualSpec(node)
+  if (node.nodeProperties?.finding_type || node.nodeProperties?.device_type) {
+    return spec.color
+  }
+  return node.nodeColor || spec.color
 }
 
 const isHighSeverityAlert = (node: GraphNode): boolean => {
@@ -162,8 +172,11 @@ const getNodeVisual = (node: GraphNode, iconColor: string): NodeVisual => {
   }
 
   if (node.nodeType) {
-    const img = getCachedImage(node.nodeType, iconColor)
+    const effectiveType = getEffectiveNodeTypeKey(node)
+    const img = getCachedImage(effectiveType, iconColor)
     if (img?.complete) return { image: img, isExternal: false }
+    const fallbackImg = getCachedImage(node.nodeType, iconColor)
+    if (fallbackImg?.complete) return { image: fallbackImg, isExternal: false }
   }
 
   return null
@@ -652,16 +665,131 @@ const renderDotNode = (params: NodeRenderParams) => {
     )
   }
 
+  // Small Maltego-style type badge pill on top-right corner of dot nodes
+  if (rc.shouldRenderDetails) {
+    const spec = resolveNodeVisualSpec(node)
+    if (spec.badge && !node.nodeFlag) {
+      const badgeFontSize = Math.max(1.4, size * 0.34)
+      ctx.font = `bold ${badgeFontSize}px Sans-Serif`
+      const bw = ctx.measureText(spec.badge).width + badgeFontSize * 0.7
+      const bh = badgeFontSize * 1.45
+      const bx = node.x + size * 0.48
+      const by = node.y - size * 0.92
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(bx - bw / 2, by - bh / 2, bw, bh, bh * 0.35)
+      ctx.fillStyle = nodeColor
+      ctx.fill()
+      ctx.strokeStyle = rc.themeBgFill
+      ctx.lineWidth = Math.max(0.25, 0.4 / rc.globalScale)
+      ctx.stroke()
+      ctx.fillStyle = '#FFFFFF'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(spec.badge, bx, by + badgeFontSize * 0.05)
+      ctx.restore()
+    }
+  }
+
   // Labels
   if (showLabels) {
     drawNodeLabel(ctx, node, size, isHighlighted, forceSettings, rc, bubbleMode)
   }
 }
 
+// --- Collapsible stack / group card renderer (Organized Tree mode) ---
+
+const GROUP_CARD_W = 36
+const GROUP_CARD_H = 22
+
+const renderGroupCardNode = (params: NodeRenderParams) => {
+  const { node, ctx, rc, hoverNode } = params
+  const meta = getGroupCardMetadata(node)
+  if (!meta) return
+
+  const spec = resolveNodeVisualSpec(node)
+  const isHovered = hoverNode === node.id
+  const cardW = GROUP_CARD_W
+  const cardH = GROUP_CARD_H
+  const x = node.x - cardW / 2
+  const y = node.y - cardH / 2
+  const r = 2.6
+
+  // Subtle stack effect layers behind the main card
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(x + 1.6, y + 1.6, cardW, cardH, r)
+  ctx.fillStyle = rc.themeBgFill
+  ctx.fill()
+  ctx.strokeStyle = `${spec.color}66`
+  ctx.lineWidth = 0.35
+  ctx.stroke()
+
+  ctx.beginPath()
+  ctx.roundRect(x + 0.8, y + 0.8, cardW, cardH, r)
+  ctx.fillStyle = rc.themeBgFill
+  ctx.fill()
+  ctx.strokeStyle = `${spec.color}88`
+  ctx.lineWidth = 0.35
+  ctx.stroke()
+
+  // Main card surface
+  ctx.beginPath()
+  ctx.roundRect(x, y, cardW, cardH, r)
+  ctx.fillStyle = rc.themeBgFill
+  ctx.fill()
+  ctx.strokeStyle = isHovered ? '#FFFFFF' : spec.color
+  ctx.lineWidth = isHovered ? 0.9 : 0.6
+  ctx.stroke()
+
+  // Header band
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(x, y, cardW, 6.2, r)
+  ctx.clip()
+  ctx.fillStyle = `${spec.color}28`
+  ctx.fillRect(x, y, cardW, 6.2)
+  ctx.restore()
+
+  // Header icon + Type (count)
+  const icon = getCachedImage(meta.childType, spec.color)
+  if (icon?.complete) {
+    ctx.drawImage(icon, x + 2, y + 1.2, 3.8, 3.8)
+  }
+
+  ctx.font = 'bold 2.8px Sans-Serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = rc.themeTextColor
+  ctx.fillText(truncateText(`${spec.label} (${meta.count})`, 22), x + 6.6, y + 3.2)
+
+  // Preview list rows
+  ctx.font = '2.1px Sans-Serif'
+  ctx.fillStyle = `${rc.themeTextColor}BB`
+  const maxLines = 3
+  const lines = meta.previewItems.slice(0, maxLines)
+  lines.forEach((item, idx) => {
+    ctx.fillText(truncateText(item, 24), x + 2.4, y + 9 + idx * 3.1)
+  })
+
+  // Footer expand prompt
+  const remaining = Math.max(0, meta.count - maxLines)
+  const footerText = remaining > 0 ? `▸ +${remaining} more (click)` : '▸ Click to expand'
+  ctx.font = 'bold 2px Sans-Serif'
+  ctx.fillStyle = spec.color
+  ctx.fillText(footerText, x + 2.4, y + cardH - 2.4)
+  ctx.restore()
+}
+
 // --- Main dispatcher ---
 
 export const renderNode = (params: NodeRenderParams) => {
   if (!isInViewport(params.node.x, params.node.y, params.ctx)) return
+
+  if (isGroupCardNode(params.node)) {
+    renderGroupCardNode(params)
+    return
+  }
 
   const isDotStyle = params.bubbleMode || (params.forceSettings?.dotStyle?.value ?? true)
   if (isDotStyle) {
@@ -744,6 +872,10 @@ export const getNodeEdgeDistance = (
   ctx: CanvasRenderingContext2D,
   shouldRenderDetails: boolean
 ): number => {
+  if (isGroupCardNode(node)) {
+    return rectEdgeDistance(angle, GROUP_CARD_W / 2, GROUP_CARD_H / 2)
+  }
+
   const isDotStyle = forceSettings?.dotStyle?.value ?? true
 
   if (!isDotStyle) {
@@ -769,6 +901,12 @@ export const paintNodePointerArea = (
   ctx: CanvasRenderingContext2D,
   forceSettings: GraphForceSettings
 ) => {
+  if (isGroupCardNode(node)) {
+    ctx.fillStyle = color
+    ctx.fillRect(node.x - GROUP_CARD_W / 2, node.y - GROUP_CARD_H / 2, GROUP_CARD_W, GROUP_CARD_H)
+    return
+  }
+
   const isDotStyle = forceSettings?.dotStyle?.value ?? true
 
   if (isDotStyle) {
