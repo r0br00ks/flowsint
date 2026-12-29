@@ -36,15 +36,47 @@ IP_STEPS = [
     "ip_to_technologies_internetdb", "ip_to_hostnames_internetdb", "ip_to_greynoise", "ip_to_otx",
     "ip_to_blacklist_abusebox", "ip_to_ports_shodan",
 ]
-WEBSITE_STEPS = ["website_to_security_headers", "website_to_tls_sslscan", "website_to_technologies_whatweb", "website_to_wallets", "website_to_emails", "website_to_phones"]
+WEBSITE_STEPS = [
+    "website_to_security_headers",
+    "website_to_tls_sslscan",
+    "website_to_technologies_whatweb",
+    "website_to_wallets",
+    "website_to_emails",
+    "website_to_phones",
+    "website_to_addresses",
+    "website_to_organizations",
+    "website_to_individuals",
+    "website_to_social_accounts",
+    "website_to_wp_authors",
+]
 SHARED_RULES: Dict[str, List[str]] = {
     "Ip": IP_STEPS,
     "Website": WEBSITE_STEPS,
     "ASN": ["asn_to_peers_peeringdb", "asn_to_prefixes_ripestat"],
-    "Organization": ["organization_to_domains_crtsh_org", "organization_to_legal_entities_gleif"],
-    "Technology": ["technology_to_cves_hexbrain"],
-    "Cve": ["cve_to_findings_defectdojo", "cve_to_epss_kev"],
-    "Email": ["email_to_username", "email_to_gravatar", "email_to_github_accounts", "email_to_pgp_identities"],
+    "Organization": [
+        "organization_to_domains_crtsh_org",
+        "organization_to_legal_entities_gleif",
+        "organization_to_documents",
+        "organization_to_devices_shodan",
+    ],
+    "Technology": [
+        "technology_to_cves_hexbrain",
+        "technology_to_eol",
+        "technology_to_exploits_searchsploit",
+    ],
+    "Cve": [
+        "cve_to_findings_defectdojo",
+        "cve_to_epss_kev",
+        "cve_to_exploits_searchsploit",
+    ],
+    "Email": [
+        "email_to_username",
+        "email_to_gravatar",
+        "email_to_github_accounts",
+        "email_to_pgp_identities",
+        "email_to_holehe",
+        "email_to_device_hudsonrock",
+    ],
     "Username": ["username_to_profiles_public", "username_to_github_deep"],
 }
 # Outputs of these are leaves: not fed forward (archived URLs and code hits are not live targets).

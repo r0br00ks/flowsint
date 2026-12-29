@@ -18,13 +18,21 @@ class MachineDomainRecon(MachineEnricher):
         "domain_to_takeover_candidates", "domain_to_breaches_xposedornot",
         "domain_to_urlscan_scans", "domain_to_urlscan_ips", "domain_to_urlscan_technologies",
         "domain_to_otx", "domain_to_blacklist_abusebox", "domain_to_whois_rdap", "domain_to_website",
+        "domain_to_documents", "domain_to_devices_shodan", "domain_to_devices_zoomeye",
         "domain_to_wayback_urls", "domain_to_github_code", "domain_to_subdomains_common", "domain_to_tld_variants", "domain_to_emails_pgp",
     ]
     RULES = dict(SHARED_RULES, Domain=["domain_to_ip", "domain_to_takeover_candidates"])
     STEP_PARAMS = {
         "domain_to_wayback_urls": {"max_results": "25"},
+        "domain_to_documents": {"max_results": "25"},
         "domain_to_github_code": {"max_results": "15"},
+        "domain_to_devices_shodan": {"max_pages": "1"},
+        "domain_to_devices_zoomeye": {"max_pages": "1"},
         "organization_to_domains_crtsh_org": {"max_results": "15"},
+        "organization_to_documents": {"max_results": "15"},
+        "organization_to_devices_shodan": {"max_pages": "1"},
+        "technology_to_exploits_searchsploit": {"max_results": "5"},
+        "cve_to_exploits_searchsploit": {"max_results": "5"},
     }
 
     @classmethod

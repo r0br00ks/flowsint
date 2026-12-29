@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Tuple
 from flowsint_enrichers import dns_doh
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
+from flowsint_enrichers.tech_normalize import dedupe_technologies
 from flowsint_types.domain import Domain
 from flowsint_types.technology import Technology
 
@@ -154,7 +155,7 @@ class DomainToTechnologiesDns(FetchEnricher):
             data.get("ns") or [],
             data.get("cname") or [],
         )
-        return [Technology(name=name, category=cat, source="DNS") for name, cat in hits]
+        return dedupe_technologies([Technology(name=name, category=cat, source="DNS") for name, cat in hits])
 
 
 InputType = DomainToTechnologiesDns.InputType

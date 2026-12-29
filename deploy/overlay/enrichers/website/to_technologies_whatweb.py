@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from flowsint_enrichers import cli
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
+from flowsint_enrichers.tech_normalize import canonical_tech_name, dedupe_technologies
 from flowsint_types.technology import Technology
 from flowsint_types.website import Website
 
@@ -61,12 +62,12 @@ class WebsiteToTechnologiesWhatWeb(FetchEnricher):
         return entries
 
     def build(self, item, data: List[Dict[str, Any]]) -> List[Technology]:
-        out, seen = [], set()
+        raw: List[Technology] = []
 
         def add(name: str, version: Optional[str]) -> None:
-            if name and (name.lower(), version) not in seen:
-                seen.add((name.lower(), version))
-                out.append(Technology(name=name, version=version, source="WhatWeb"))
+            cname = canonical_tech_name(name)
+            if cname:
+                raw.append(Technology(name=cname, version=version, source="WhatWeb"))
 
         for entry in data:
             for plugin, info in (entry.get("plugins") or {}).items():
@@ -79,7 +80,7 @@ class WebsiteToTechnologiesWhatWeb(FetchEnricher):
                         add(*_split_name_version(text))
                 else:
                     add(plugin, versions[0] if versions else None)
-        return out
+        return dedupe_technologies(raw)
 
 
 InputType = WebsiteToTechnologiesWhatWeb.InputType

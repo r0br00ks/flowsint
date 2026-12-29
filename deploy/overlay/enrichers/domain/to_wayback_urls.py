@@ -6,6 +6,7 @@ from flowsint_core.utils import is_valid_domain
 from flowsint_enrichers import osint_http as oh
 from flowsint_enrichers.osint_base import FetchEnricher
 from flowsint_enrichers.registry import flowsint_enricher
+from flowsint_enrichers.url_cleanup import canonicalize_url, is_junk_url, url_dedup_key
 from flowsint_types.domain import Domain
 from flowsint_types.website import Website
 
@@ -64,14 +65,26 @@ class DomainToWaybackUrls(FetchEnricher):
         return rows[1:] if rows else []  # first row is the header
 
     def build(self, item, data: List[List[str]]) -> List[Website]:
-        seen, out = set(), []
+        best: Dict[str, str] = {}
+        order: List[str] = []
         for original, _status in data:
-            if original in seen:
+            if is_junk_url(original):
                 continue
-            seen.add(original)
-            host = (urlparse(original).hostname or "").lower()
+            canon = canonicalize_url(original)
+            if not canon:
+                continue
+            key = url_dedup_key(canon)
+            if key not in best:
+                best[key] = canon
+                order.append(key)
+            elif canon.startswith("https://") and best[key].startswith("http://"):
+                best[key] = canon
+        out: List[Website] = []
+        for key in order:
+            url = best[key]
+            host = (urlparse(url).hostname or "").lower()
             dom = Domain(domain=host) if host and is_valid_domain(host) else None
-            out.append(Website(url=original, domain=dom, status_code=200))
+            out.append(Website(url=url, domain=dom, status_code=200))
         return out
 
 

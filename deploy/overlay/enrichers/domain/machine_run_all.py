@@ -66,6 +66,17 @@ def eligible_by_type() -> Dict[str, List[str]]:
 class _RunAll(MachineEnricher):
     ROOT_TYPE = ""
     DEFAULT_DEPTH = "2"
+    STEP_PARAMS = {
+        "domain_to_wayback_urls": {"max_results": "25"},
+        "domain_to_documents": {"max_results": "25"},
+        "domain_to_devices_shodan": {"max_pages": "1"},
+        "domain_to_devices_zoomeye": {"max_pages": "1"},
+        "organization_to_domains_crtsh_org": {"max_results": "15"},
+        "organization_to_documents": {"max_results": "15"},
+        "organization_to_devices_shodan": {"max_pages": "1"},
+        "technology_to_exploits_searchsploit": {"max_results": "5"},
+        "cve_to_exploits_searchsploit": {"max_results": "5"},
+    }
 
     @classmethod
     def get_params_schema(cls) -> List[Dict[str, Any]]:
