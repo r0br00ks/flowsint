@@ -7,14 +7,37 @@
 name: kali-arsenal
 
 services:
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "${KALI_ARSENAL_BIND_IP:-127.0.0.1}:8499:8499"
+    environment:
+      - TZ=America/Vancouver
+      - VPN_SERVICE_PROVIDER=${KALI_VPN_SERVICE_PROVIDER:-nordvpn}
+      - VPN_TYPE=openvpn
+      - OPENVPN_USER=${KALI_VPN_OPENVPN_USER}
+      - OPENVPN_PASSWORD=${KALI_VPN_OPENVPN_PASSWORD}
+      - FIREWALL_INPUT_PORTS=8499
+      - FIREWALL_OUTBOUND_SUBNETS=10.0.0.0/8,100.64.0.0/10,172.16.0.0/12,192.168.0.0/16
+      - HEALTH_RESTART_VPN=on
+
   kali-arsenal:
     build:
       context: ./deploy/kali-arsenal
       dockerfile: Dockerfile
     image: kali-arsenal:latest
     restart: unless-stopped
-    ports:
-      - "${KALI_ARSENAL_BIND_IP:-127.0.0.1}:8499:8499"
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
     environment:
       - KALI_ARSENAL_TOKEN=${KALI_ARSENAL_TOKEN:-}
       - KALI_BRIDGE_PORT=8499
